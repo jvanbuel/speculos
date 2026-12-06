@@ -17,6 +17,68 @@ export interface Element {
   external?: boolean;
   tags?: string[];
   parent?: string;
+  /** Bounded context. */
+  context?: string;
+}
+
+export type SubdomainType = 'core' | 'supporting' | 'generic';
+export type ContextPattern =
+  | 'partnership'
+  | 'shared-kernel'
+  | 'customer-supplier'
+  | 'conformist'
+  | 'anticorruption-layer'
+  | 'open-host-service'
+  | 'published-language'
+  | 'separate-ways';
+export type TermKind = 'concept' | 'entity' | 'value-object' | 'aggregate' | 'domain-event' | 'command' | 'policy' | 'service' | 'read-model' | 'role';
+export const TERM_KINDS: TermKind[] = ['aggregate', 'entity', 'value-object', 'domain-event', 'command', 'policy', 'read-model', 'service', 'role', 'concept'];
+export const CONTEXT_PATTERNS: ContextPattern[] = [
+  'open-host-service',
+  'published-language',
+  'customer-supplier',
+  'conformist',
+  'anticorruption-layer',
+  'partnership',
+  'shared-kernel',
+  'separate-ways',
+];
+
+export interface BoundedContext {
+  id: string;
+  name: string;
+  type?: SubdomainType;
+  description?: string;
+  team?: string;
+  namespace?: string;
+}
+
+export interface ContextRelation {
+  upstream: string;
+  downstream: string;
+  patterns: ContextPattern[];
+  description?: string;
+}
+
+export interface TermRelation {
+  verb: string;
+  to: string;
+  cardinality?: string;
+}
+
+export interface Term {
+  id: string;
+  name: string;
+  context?: string;
+  kind?: TermKind;
+  definition?: string;
+  aliases?: string[];
+  avoid?: string[];
+  aggregate?: string;
+  isA?: string;
+  relations?: TermRelation[];
+  mapsTo?: string[];
+  implementedBy?: string[];
 }
 
 export interface Relationship {
@@ -48,6 +110,10 @@ export interface Model {
   elements: Element[];
   relationships: Relationship[];
   flows: Flow[];
+  namespace?: string;
+  contexts?: BoundedContext[];
+  context_map?: ContextRelation[];
+  terms?: Term[];
 }
 
 export interface Issue {
@@ -57,7 +123,11 @@ export interface Issue {
   message: string;
 }
 
-export interface ViewNode extends Element {
+export interface ViewNode extends Omit<Element, 'kind'> {
+  /** person, system, container, component, context, term or aggregate (a boundary) */
+  kind: Kind | 'context' | 'term' | 'aggregate';
+  aliases?: string[];
+  avoid?: string[];
   boundary?: string | null;
   isBoundary: boolean;
   childCount: number;
@@ -74,6 +144,10 @@ export interface ViewEdge {
   status: Status;
   relationships: string[];
   derived: boolean;
+  /** relationship, association, is-a, translation, context-map */
+  edgeKind?: 'relationship' | 'association' | 'is-a' | 'translation' | 'context-map';
+  upstream?: string[];
+  downstream?: string[];
 }
 
 export interface FlowHighlight {
@@ -131,7 +205,7 @@ export const ARCHETYPES: Record<Kind, string[]> = {
   component: ['component', 'module', 'controller', 'repository', 'worker', 'ui', 'adapter', 'store'],
 };
 
-export function archetypeOf(e: Element): string {
+export function archetypeOf(e: { type?: string; kind: string }): string {
   if (e.type) return e.type;
-  return { person: 'person', system: 'system', container: 'service', component: 'component' }[e.kind];
+  return ({ person: 'person', system: 'system', container: 'service', component: 'component' } as Record<string, string>)[e.kind] ?? e.kind;
 }

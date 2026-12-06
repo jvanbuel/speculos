@@ -7,8 +7,8 @@ async function json<T>(r: Response): Promise<T> {
 }
 
 export const api = {
-  view: (view: string, lens: Lens, flow?: string) =>
-    fetch(`/api/view?view=${encodeURIComponent(view)}&lens=${lens}${flow ? `&flow=${encodeURIComponent(flow)}` : ''}`).then(json<View>),
+  view: (view: string, lens: Lens, flow?: string, group?: string) =>
+    fetch(`/api/view?view=${encodeURIComponent(view)}&lens=${lens}${flow ? `&flow=${encodeURIComponent(flow)}` : ''}${group ? `&group=${group}` : ''}`).then(json<View>),
   ops: (ops: unknown[], source = 'web') =>
     fetch('/api/ops', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops, source }) }).then(
       json<{ changes: string[] }>,

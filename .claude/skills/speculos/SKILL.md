@@ -1,6 +1,6 @@
 ---
 name: speculos
-description: Model, document and evolve software architecture with speculos (C4-based, typed). Use when asked to document a codebase's architecture, draw or update architecture/C4 diagrams, record what was decided in a design discussion, turn a meeting transcript into architecture changes, or keep speculos.yaml in sync with the code.
+description: Model, document and evolve software architecture and its domain model with speculos (typed C4 plus domain-driven design: bounded contexts, context map, ubiquitous language, exportable as OWL). Use when asked to document a codebase's architecture, draw or update architecture/C4 diagrams, capture a ubiquitous language or glossary, map bounded contexts, record what was decided in a design discussion, turn a meeting transcript into architecture changes, or keep speculos.yaml in sync with the code.
 ---
 
 # speculos
@@ -51,6 +51,59 @@ between two components automatically appears between their containers and
 systems in higher-level views. Do not add the same relationship again at a
 higher level.
 
+## The domain model (DDD)
+
+The same file holds the **strategic and tactical design**:
+
+- **Bounded contexts** (`type`: `core`, `supporting`, `generic`). Assign
+  containers or components to one with `context` (children inherit it).
+- The **context map**: `mapContexts` from upstream to downstream with
+  patterns `open-host-service`, `published-language`, `customer-supplier`,
+  `conformist`, `anticorruption-layer`, `partnership`, `shared-kernel`,
+  `separate-ways`.
+- The **ubiquitous language**: terms in a context, with `kind`
+  (`aggregate`, `entity`, `value-object`, `domain-event`, `command`,
+  `policy`, `read-model`, `service`, `role`, `concept`), a `definition` in
+  the words of the domain experts, `aliases`, words to `avoid`, the
+  `aggregate` it belongs to, `isA` (generalisation), associations
+  (`relateTerms` with a verb and cardinality), `mapsTo` (the corresponding
+  term in another context) and `implementedBy` (element ids).
+
+Term ids are `<context>.<slug>` (`sales.order-line`). The same word may name
+different terms in different contexts: that is the point of bounded
+contexts; say how they translate with `mapsTo`.
+
+```bash
+speculos apply - <<'EOF'
+[
+  {"op":"context","name":"Sales","type":"core","description":"Taking orders"},
+  {"op":"context","name":"Billing","type":"generic"},
+  {"op":"mapContexts","upstream":"sales","downstream":"billing","patterns":["open-host-service","conformist"]},
+  {"op":"update","target":"order-service","set":{"context":"sales"}},
+  {"op":"define","name":"Order","context":"sales","kind":"aggregate","definition":"A customer's request to buy products","avoid":["basket"],"implementedBy":["order-service"]},
+  {"op":"define","name":"Order Line","context":"sales","kind":"entity","aggregate":"sales.order","definition":"One product and quantity in an order"},
+  {"op":"relateTerms","from":"sales.order","verb":"contains","to":"sales.order-line","cardinality":"1..*"},
+  {"op":"define","name":"Order Placed","context":"sales","kind":"domain-event","definition":"A customer committed to an order"},
+  {"op":"define","name":"Invoice","context":"billing","kind":"aggregate","definition":"A request for payment","mapsTo":["sales.order"]}
+]
+EOF
+speculos glossary [context]                          # the language, per context
+speculos export owl -o domain.ttl                    # OWL/SKOS Turtle, one ontology per context
+speculos import owl vocabulary.ttl --context billing # OWL classes or SKOS concepts become terms
+```
+
+Shortcuts: `speculos context`, `speculos map`, `speculos define`,
+`speculos relate-terms` (see `--help`). Other operations: `removeContext`,
+`unmapContexts`, `undefine` (`target`), `unrelateTerms` (`from`, `to`,
+optional `verb`). `define` on an existing term updates it and merges
+`aliases`, `avoid` and `mapsTo`.
+
+When documenting a codebase, derive the language from the code's domain
+types (aggregates, events, commands) and from READMEs and issue titles; ask
+the user before inventing definitions. Lint flags words to avoid that are
+used in names and descriptions, terms without definitions, and the same word
+in two contexts without a translation.
+
 ## Changing the model
 
 Batch changes with `apply` (atomic: all or nothing). References may be ids or
@@ -99,10 +152,12 @@ printed by `show`.
 4. Add relationships from imports, HTTP clients, queue producers/consumers
    and database access, at component level where you know it.
 5. Add one or two flows for the most important use cases.
-6. `speculos lint` and fix every warning (missing technology, labels,
-   orphans).
-7. Tell the user which views to open (`speculos views`), e.g.
-   `containers:<system>`.
+6. Identify bounded contexts, assign containers to them, map how they
+   relate, and record the key terms of each context with definitions.
+7. `speculos lint` and fix every warning (missing technology, labels,
+   orphans, missing definitions, avoided words).
+8. Tell the user which views to open (`speculos views`), e.g.
+   `containers:<system>`, `contextmap`, `domain:<context>`.
 
 ## Turning a conversation into changes
 
@@ -115,7 +170,9 @@ speculos accept 12 / speculos reject 12
 ```
 
 Read the transcript, extract only what was **stated or agreed** (things "we
-will" do are `status: proposed`), and apply it as one batch. Mention who
+will" do are `status: proposed`), and apply it as one batch. Listen for the
+language too: when people agree what a word means, or that a word is
+confusing, record it with `define` (`definition`, `aliases`, `avoid`). Mention who
 proposed what when you report back.
 
 `speculos say "<sentence>"` shows how the deterministic interpreter would
@@ -127,6 +184,9 @@ understand a sentence; add `--apply` to apply it.
 speculos export mermaid --view containers:shop   # Mermaid C4
 speculos export structurizr                      # Structurizr DSL
 speculos export outline
+speculos export glossary
+speculos export owl                              # Turtle: OWL classes + SKOS labels
+speculos export mermaid --view domain:sales      # Mermaid flowchart of a language
 ```
 
 ## Rules

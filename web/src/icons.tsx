@@ -28,6 +28,22 @@ const P: Record<string, string> = {
   ui: 'M3 4h18v16H3z M3 9h18 M9 9v11',
   adapter: 'M9 2v6 M15 2v6 M6 8h12v4a6 6 0 0 1-12 0z M12 18v4',
   store: 'M3 4h18v5H3z M5 9v11h14V9 M10 13h4',
+  // domain-driven design
+  context: 'M12 3c5 0 9 2.2 9 5.5v7C21 18.8 17 21 12 21s-9-2.2-9-5.5v-7C3 5.2 7 3 12 3z M3 8.5C3 11.8 7 14 12 14s9-2.2 9-5.5',
+  core: 'M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z',
+  supporting: 'M4 20h16 M6 20V10 M12 20V6 M18 20v-8',
+  generic: 'M4 7h16v10H4z M8 7V5h8v2 M4 12h16',
+  map: 'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z M9 3v15 M15 6v15',
+  language: 'M4 5h10v8H8l-4 3z M10 13v3h6l4 3v-9h-6',
+  aggregate: 'M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10',
+  entity: 'M3 5h18v14H3z M7 10a2 2 0 1 0 4 0 2 2 0 0 0-4 0 M6 16c.5-1.5 1.6-2.2 3-2.2s2.5.7 3 2.2 M14 9h4 M14 13h4',
+  'value-object': 'M12 3l8 9-8 9-8-9z M8 12h8',
+  'domain-event': 'M13 2L4 14h7l-1 8 9-12h-7z',
+  command: 'M6 4l13 8-13 8z',
+  policy: 'M12 3v18 M5 21h14 M4 8h16 M4 8l-2.5 6a3 3 0 0 0 5 0z M20 8l-2.5 6a3 3 0 0 0 5 0z',
+  'read-model': 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  concept: 'M9 18h6 M10 21h4 M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z',
+  avoid: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M5.6 5.6l12.8 12.8',
 };
 
 export function Glyph({ name, x, y, size = 16, color }: { name: string; x: number; y: number; size?: number; color: string }) {

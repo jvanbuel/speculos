@@ -85,25 +85,47 @@ export function shapeTop(n: ViewNode): number {
   return 0;
 }
 
+/** Terms show their synonyms and the words to avoid on an extra line. */
+export function hasLexicon(n: ViewNode): boolean {
+  return n.kind === 'term' && ((n.aliases?.length ?? 0) > 0 || (n.avoid?.length ?? 0) > 0);
+}
+
+/** Baseline of the line after name and technology. */
+export function lexiconY(n: ViewNode): number {
+  return (n.technology ? TECH_Y : NAME_Y) + 19;
+}
+
 export function descStart(n: ViewNode): number {
-  return (n.technology ? TECH_Y : NAME_Y) + 22;
+  return (n.technology ? TECH_Y : NAME_Y) + 22 + (hasLexicon(n) ? 17 : 0);
+}
+
+export function nodeWidth(n: ViewNode): number {
+  if (n.kind === 'term') return 222;
+  if (n.kind === 'context') return 272;
+  return NODE_W;
 }
 
 function nodeSize(n: ViewNode): { w: number; h: number; descLines: string[] } {
-  const descLines = n.description ? wrap(n.description, NODE_W - 32, `12px ${FONT}`, MAX_DESC_LINES) : [];
-  const body = descLines.length ? descStart(n) + (descLines.length - 1) * DESC_LINE + 18 : (n.technology ? TECH_Y : NAME_Y) + 20;
+  const w = nodeWidth(n);
+  const descLines = n.description ? wrap(n.description, w - 32, `12px ${FONT}`, n.kind === 'term' ? 4 : MAX_DESC_LINES) : [];
+  const last = hasLexicon(n) ? lexiconY(n) : n.technology ? TECH_Y : NAME_Y;
+  const body = descLines.length ? descStart(n) + (descLines.length - 1) * DESC_LINE + 18 : last + 20;
   const extra = n.zoom ? 14 : 0;
-  return { w: NODE_W, h: shapeTop(n) + body + extra + (n.type === 'database' || n.type === 'cache' ? 8 : 0), descLines };
+  const h = shapeTop(n) + body + extra + (n.type === 'database' || n.type === 'cache' ? 8 : 0);
+  return { w, h: n.kind === 'term' ? Math.max(h, 120) : h, descLines };
 }
 
 function labelSize(e: ViewEdge): { width: number; height: number } {
   const l = e.label ?? '';
   const t = e.technology ? `[${e.technology}]` : '';
   const w = Math.max(l ? measure(l, `500 11.5px ${FONT}`) : 0, t ? measure(t, `10.5px ${FONT}`) : 0);
-  return { width: Math.min(Math.ceil(w) + 18, 220), height: (l ? 17 : 0) + (t ? 14 : 0) + 8 };
+  // context-map edges carry U/D badges at their ends: keep them apart
+  const minW = e.edgeKind === 'context-map' ? 90 : 0;
+  return { width: Math.max(minW, Math.min(Math.ceil(w) + 18, 220)), height: (l ? 17 : 0) + (t ? 14 : 0) + 8 };
 }
 
 export async function layoutView(view: View): Promise<Layout> {
+  const strategic = view.key === 'contextmap';
   const sizes = new Map(view.nodes.map((n) => [n.id, nodeSize(n)]));
   const elkNodes = new Map<string, ElkNode>();
   const root: ElkNode = {
@@ -115,8 +137,8 @@ export async function layoutView(view: View): Promise<Layout> {
       'elk.edgeRouting': 'ORTHOGONAL',
       'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
       'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
-      'elk.spacing.nodeNode': '56',
-      'elk.layered.spacing.nodeNodeBetweenLayers': '88',
+      'elk.spacing.nodeNode': strategic ? '90' : '56',
+      'elk.layered.spacing.nodeNodeBetweenLayers': strategic ? '130' : '88',
       'elk.spacing.edgeNode': '28',
       'elk.spacing.edgeEdge': '18',
       'elk.layered.spacing.edgeNodeBetweenLayers': '28',
@@ -134,7 +156,7 @@ export async function layoutView(view: View): Promise<Layout> {
     elkNodes.set(
       n.id,
       n.isBoundary
-        ? { id: n.id, layoutOptions: { 'elk.padding': '[top=56,left=28,bottom=28,right=28]' }, children: [] }
+        ? { id: n.id, layoutOptions: { 'elk.padding': '[top=60,left=28,bottom=28,right=28]' }, children: [] }
         : { id: n.id, width: s.w, height: s.h },
     );
   }

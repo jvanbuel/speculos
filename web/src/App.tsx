@@ -3,13 +3,20 @@ import { api, connect, type ServerMessage } from './api';
 import { Canvas, type CanvasHandle } from './Canvas';
 import { Icon } from './icons';
 import { layoutView, type Layout } from './layout';
+import { LanguagePanel } from './language';
 import { Inspector, Issues, Outline, VoicePanel } from './panels';
-import { LEVEL, EXTERNAL, STATUS, type ColorBy } from './theme';
+import { LEVEL, EXTERNAL, STATUS, SUBDOMAIN_LABEL, TERM_COLORS, TERM_LABEL, makePaint, type ColorBy } from './theme';
 import type { Issue, Lens, Model, Segment, Settings, Suggestion, View } from './types';
 
 function viewFromHash(): string {
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, ''));
   return h || 'landscape';
+}
+
+function domainViews(model: Model): { view: string; title: string; depth: number }[] {
+  const contexts = model.contexts ?? [];
+  if (!contexts.length) return [];
+  return [{ view: 'contextmap', title: 'Context map', depth: 0 }, ...contexts.map((c) => ({ view: `domain:${c.id}`, title: c.name, depth: 1 }))];
 }
 
 function availableViews(model: Model): { view: string; title: string; depth: number }[] {
@@ -39,12 +46,13 @@ export default function App() {
 
   const [viewKey, setViewKey] = useState(viewFromHash);
   const [lens, setLens] = useState<Lens>('all');
-  const [colorBy, setColorBy] = useState<ColorBy>('level');
+  const [colorBy, setColorBy] = useState<ColorBy>(() => (localStorage.getItem('speculos.colorBy') as ColorBy) ?? 'context');
+  const [group, setGroup] = useState(() => localStorage.getItem('speculos.group') === 'context');
   const [view, setView] = useState<View | null>(null);
   const [layout, setLayout] = useState<Layout | null>(null);
   const [viewError, setViewError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [tab, setTab] = useState<'inspect' | 'voice' | 'issues'>('inspect');
+  const [tab, setTab] = useState<'inspect' | 'language' | 'voice' | 'issues'>('inspect');
   const [flowId, setFlowId] = useState<string>('');
   const [flowStep, setFlowStep] = useState(0);
 
@@ -122,7 +130,7 @@ export default function App() {
     if (!model) return;
     let cancelled = false;
     api
-      .view(viewKey, lens, flowId || undefined)
+      .view(viewKey, lens, flowId || undefined, group ? 'context' : undefined)
       .then(async (v) => {
         const l = await layoutView(v);
         if (cancelled) return;
@@ -134,7 +142,10 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [model, version, viewKey, lens, flowId]);
+  }, [model, version, viewKey, lens, flowId, group]);
+
+  useEffect(() => localStorage.setItem('speculos.colorBy', colorBy), [colorBy]);
+  useEffect(() => localStorage.setItem('speculos.group', group ? 'context' : ''), [group]);
 
   // Keyboard shortcuts.
   useEffect(() => {
@@ -157,11 +168,17 @@ export default function App() {
   }, [view, flowId, model, navigate]);
 
   const views = useMemo(() => (model ? availableViews(model) : []), [model]);
+  const dviews = useMemo(() => (model ? domainViews(model) : []), [model]);
+  const hasContexts = (model?.contexts ?? []).length > 0;
+  const effectiveColorBy: ColorBy = colorBy === 'context' && !hasContexts ? 'level' : colorBy;
+  const paint = useMemo(() => makePaint(model, effectiveColorBy), [model, effectiveColorBy]);
+  const domainView = viewKey === 'contextmap' || viewKey.startsWith('domain:');
   const flow = model?.flows.find((f) => f.id === flowId);
   const pendingCount = suggestions.filter((s) => s.status === 'pending').length;
   const warnCount = lint.filter((i) => i.severity !== 'info').length;
 
   const openElement = (id: string) => {
+    if (model?.contexts?.some((c) => c.id === id)) return navigate(`domain:${id}`);
     const e = model?.elements.find((x) => x.id === id);
     if (!e) return;
     if (e.kind === 'system') navigate(`containers:${id}`);
@@ -180,7 +197,7 @@ export default function App() {
   const copyMermaid = async () => {
     const text = await api.exportText('mermaid', viewKey);
     await navigator.clipboard.writeText(text).catch(() => {});
-    flash('Mermaid C4 copied to the clipboard');
+    flash(domainView ? 'Mermaid flowchart copied to the clipboard' : 'Mermaid C4 copied to the clipboard');
   };
 
   return (
@@ -215,12 +232,21 @@ export default function App() {
           ))}
         </div>
         <div className="seg-control" title="Colour by">
-          {(['level', 'team', 'status'] as ColorBy[]).map((c) => (
-            <button key={c} className={colorBy === c ? 'on' : ''} onClick={() => setColorBy(c)}>
+          {((hasContexts ? ['context', 'level', 'team', 'status'] : ['level', 'team', 'status']) as ColorBy[]).map((c) => (
+            <button key={c} className={effectiveColorBy === c ? 'on' : ''} onClick={() => setColorBy(c)}>
               {c}
             </button>
           ))}
         </div>
+        {hasContexts && !domainView && (
+          <button className={`toggle${group ? ' on' : ''}`} title="Group elements by bounded context" onClick={() => setGroup((g) => !g)}>
+            <svg width="14" height="14" viewBox="0 0 24 24">
+              <rect x="2.5" y="3.5" width="19" height="17" rx="6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeDasharray="2 3" />
+              <rect x="7" y="8.5" width="10" height="7" rx="2" fill="currentColor" opacity="0.6" />
+            </svg>
+            contexts
+          </button>
+        )}
         <button className="icon-btn" disabled={!undoable.undo} title="Undo (⌘Z)" onClick={() => api.undo()}>↶</button>
         <button className="icon-btn" disabled={!undoable.redo} title="Redo (⇧⌘Z)" onClick={() => api.redo()}>↷</button>
         <button className="icon-btn" title="Download SVG" onClick={downloadSvg}>⤓</button>
@@ -238,6 +264,23 @@ export default function App() {
             </a>
           ))}
         </div>
+        {dviews.length > 0 && (
+          <>
+            <div className="section-title">Domain</div>
+            <div className="views">
+              {dviews.map((v) => (
+                <a key={v.view} className={`view-link${v.view === viewKey ? ' active' : ''}`} style={{ paddingLeft: 12 + v.depth * 14 }} onClick={() => navigate(v.view)}>
+                  {v.depth === 0 ? (
+                    <Icon name="map" size={13} color="#7c8aa5" />
+                  ) : (
+                    <i className="ctx-dot" style={{ background: paint.contexts.get(v.view.slice(7)) }} />
+                  )}
+                  {v.title}
+                </a>
+              ))}
+            </div>
+          </>
+        )}
         {model && model.flows.length > 0 && (
           <>
             <div className="section-title">Flows</div>
@@ -259,11 +302,11 @@ export default function App() {
           </>
         )}
         <div className="section-title">Model</div>
-        {model && <Outline model={model} selected={selected} colorBy={colorBy} onSelect={(id) => (setSelected(id), setTab('inspect'))} onOpen={openElement} />}
+        {model && <Outline model={model} selected={selected} paint={paint} onSelect={(id) => (setSelected(id), setTab('inspect'))} onOpen={openElement} />}
       </aside>
 
       <main className="stage">
-        <Canvas ref={canvas} layout={layout} layoutKey={view?.key} viewKey={viewKey} colorBy={colorBy} selected={selected} flow={view?.flow} flowStep={flowStep} onSelect={setSelected} onZoom={navigate} />
+        <Canvas ref={canvas} layout={layout} layoutKey={view?.key} viewKey={viewKey} paint={paint} selected={selected} flow={view?.flow} flowStep={flowStep} onSelect={setSelected} onZoom={navigate} />
         {view && (
           <div className="view-title">
             <h1>{view.title}</h1>
@@ -291,17 +334,65 @@ export default function App() {
             <button className="icon-btn" onClick={() => (setFlowId(''), setFlowStep(0))}>×</button>
           </div>
         )}
+        {domainView ? (
+          <div className="legend">
+            {viewKey === 'contextmap' ? (
+              <>
+                {(['core', 'supporting', 'generic'] as const).map((t) => (
+                  <span key={t}>
+                    <i className={`sub-swatch ${t}`} />
+                    {SUBDOMAIN_LABEL[t]}
+                  </span>
+                ))}
+                <span className="sep" />
+                <span>
+                  <b className="ud u">U</b> upstream
+                </span>
+                <span>
+                  <b className="ud d">D</b> downstream
+                </span>
+                <span className="muted">OHS open host · PL published language · CF conformist · ACL anticorruption layer</span>
+              </>
+            ) : (
+              <>
+                {(['domain-event', 'command', 'aggregate', 'policy', 'read-model', 'entity', 'value-object', 'role'] as const).map((k) => (
+                  <span key={k}>
+                    <i className="sticky" style={{ background: TERM_COLORS[k] }} />
+                    {TERM_LABEL[k]}
+                  </span>
+                ))}
+                <span className="sep" />
+                <span>
+                  <svg width="26" height="10"><line x1="0" y1="5" x2="18" y2="5" stroke="#8b9ab5" strokeWidth="1.6" /><path d="M18,1 L25,5 L18,9 Z" fill="#0b1020" stroke="#8b9ab5" strokeWidth="1.2" /></svg>is a
+                </span>
+                <span>
+                  <svg width="26" height="6"><line x1="0" y1="3" x2="26" y2="3" stroke="#b9a3ff" strokeWidth="1.6" strokeDasharray="2 4" strokeLinecap="round" /></svg>translation
+                </span>
+              </>
+            )}
+          </div>
+        ) : (
         <div className="legend">
-          {(['person', 'system', 'container', 'component'] as const).map((k) => (
-            <span key={k}>
-              <i style={{ background: LEVEL[k] }} />
-              {k}
+          {effectiveColorBy === 'level' &&
+            (['person', 'system', 'container', 'component'] as const).map((k) => (
+              <span key={k}>
+                <i style={{ background: LEVEL[k] }} />
+                {k}
+              </span>
+            ))}
+          {effectiveColorBy === 'context' &&
+            (model?.contexts ?? []).map((c) => (
+              <span key={c.id} className="ctx-legend" title={`${c.name}: open its language`} onClick={() => navigate(`domain:${c.id}`)}>
+                <i style={{ background: paint.contexts.get(c.id) }} />
+                {c.name}
+              </span>
+            ))}
+          {(effectiveColorBy === 'level' || effectiveColorBy === 'context') && (
+            <span>
+              <i style={{ background: EXTERNAL }} />
+              external
             </span>
-          ))}
-          <span>
-            <i style={{ background: EXTERNAL }} />
-            external
-          </span>
+          )}
           <span className="sep" />
           <span>
             <svg width="26" height="6"><line x1="0" y1="3" x2="26" y2="3" stroke="#8b9ab5" strokeWidth="1.6" /></svg>sync
@@ -317,12 +408,16 @@ export default function App() {
             proposed
           </span>
         </div>
+        )}
         {toast && <div className="toast">{toast}</div>}
       </main>
 
       <aside className="right">
         <div className="tabs">
           <button className={tab === 'inspect' ? 'on' : ''} onClick={() => setTab('inspect')}>Inspect</button>
+          <button className={tab === 'language' ? 'on' : ''} onClick={() => setTab('language')}>
+            Language
+          </button>
           <button className={tab === 'voice' ? 'on' : ''} onClick={() => setTab('voice')}>
             Voice{pendingCount > 0 && <span className="badge">{pendingCount}</span>}
           </button>
@@ -331,8 +426,11 @@ export default function App() {
           </button>
         </div>
         <div className="tab-body">
-          {tab === 'inspect' && model && <Inspector model={model} id={selected} view={viewKey} onSelect={setSelected} onOpen={openElement} />}
-          {tab === 'voice' && <VoicePanel settings={settings} transcript={transcript} suggestions={suggestions} />}
+          {tab === 'inspect' && model && <Inspector model={model} id={selected} view={viewKey} paint={paint} onSelect={setSelected} onOpen={openElement} onNavigate={navigate} />}
+          {tab === 'language' && model && (
+            <LanguagePanel model={model} paint={paint} view={viewKey} selected={selected} onSelect={(id) => (setSelected(id), setTab('inspect'))} onNavigate={navigate} />
+          )}
+          {tab === 'voice' && <VoicePanel model={model} settings={settings} transcript={transcript} suggestions={suggestions} />}
           {tab === 'issues' && <Issues issues={lint} onSelect={(id) => (setSelected(id), setTab('inspect'))} />}
         </div>
       </aside>

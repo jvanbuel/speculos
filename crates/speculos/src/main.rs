@@ -438,7 +438,20 @@ fn example_model(name: &str) -> Model {
       {"op":"relate","from":"customer","to":"storefront","label":"Browses and orders","technology":"HTTPS"},
       {"op":"relate","from":"storefront","to":"order-service","label":"Places orders","technology":"JSON/HTTPS"},
       {"op":"relate","from":"order-service","to":"orders-db","label":"Stores orders","technology":"SQL"},
-      {"op":"relate","from":"order-service","to":"payment-provider","label":"Charges cards","technology":"HTTPS"}
+      {"op":"relate","from":"order-service","to":"payment-provider","label":"Charges cards","technology":"HTTPS"},
+      {"op":"context","name":"Sales","type":"core","description":"Selling products: catalogue, cart and orders"},
+      {"op":"context","name":"Payments","type":"generic","description":"Taking card payments through the provider"},
+      {"op":"mapContexts","upstream":"payments","downstream":"sales","patterns":["open-host-service","anticorruption-layer"]},
+      {"op":"update","target":"storefront","set":{"context":"sales"}},
+      {"op":"update","target":"order-service","set":{"context":"sales"}},
+      {"op":"update","target":"orders-db","set":{"context":"sales"}},
+      {"op":"define","name":"Order","context":"sales","kind":"aggregate","definition":"A customer's commitment to buy a set of products","avoid":["basket"],"implementedBy":["order-service"]},
+      {"op":"define","name":"Order Line","context":"sales","kind":"entity","aggregate":"sales.order","definition":"One product and its quantity in an order"},
+      {"op":"relateTerms","from":"sales.order","verb":"contains","to":"sales.order-line","cardinality":"1..*"},
+      {"op":"define","name":"Place Order","context":"sales","kind":"command","definition":"The customer confirms the cart"},
+      {"op":"define","name":"Order Placed","context":"sales","kind":"domain-event","definition":"An order was accepted and can be paid"},
+      {"op":"relateTerms","from":"sales.place-order","verb":"results in","to":"sales.order-placed"},
+      {"op":"define","name":"Payment","context":"payments","kind":"aggregate","definition":"Money taken for an order, with its state at the provider","mapsTo":["sales.order"]}
     ]"#;
     let ops_ = ops::parse_ops(src).expect("example ops");
     let mut m = ops::apply_all(&Model::new(name), &ops_).expect("example applies").0;

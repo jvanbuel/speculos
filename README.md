@@ -2,8 +2,10 @@
 
 **A shared understanding of software architecture, built by talking, by agents and by hand.**
 
-speculos keeps a typed, C4-based architecture model in a plain `speculos.yaml`
-next to your code, and turns it into live, consistently laid-out diagrams.
+speculos keeps a typed, C4-based architecture model **and its domain model**
+(bounded contexts, context map, ubiquitous language) in a plain
+`speculos.yaml` next to your code, and turns it into live, consistently
+laid-out diagrams.
 Everyone in a design session sees the same picture while it changes:
 
 - **people talk**: a local speech pipeline transcribes several voices at once,
@@ -54,6 +56,98 @@ derived, checked and styled instead of drawn:
 |---|---|
 | ![Flow playback](docs/flow.png) | ![Voice panel](docs/voice.png) |
 
+## The domain model: DDD and a ubiquitous language
+
+Architecture diagrams say *where* code runs; they rarely say *what the words
+mean*. speculos puts domain-driven design next to C4 in the same model:
+
+- **Bounded contexts**, each a `core`, `supporting` or `generic` subdomain.
+  Containers and components belong to a context (children inherit it).
+- **The context map**: upstream/downstream relations between contexts, with
+  their patterns (open host service, published language, customer/supplier,
+  conformist, anticorruption layer, partnership, shared kernel, separate
+  ways).
+- **The ubiquitous language** of each context: terms with a kind
+  (aggregate, entity, value object, domain event, command, policy, read
+  model, service, role, concept), a definition, aliases, **words to avoid**,
+  the aggregate they belong to, generalisations (`isA`), associations with
+  a verb and cardinality, the matching term in another context (`mapsTo`)
+  and the elements that implement them (`implementedBy`).
+
+The theme follows the domain model. Terms are drawn as **EventStorming
+sticky notes** (orange domain events, blue commands, yellow aggregates,
+lilac policies, green read models, …). Contexts are coloured by subdomain:
+core warm and vivid with a double ring, supporting cool, generic muted and
+dashed. When contexts exist, the C4 views are **coloured by context** by
+default, and *group by context* draws context boundaries around the
+containers.
+
+| Context map | Ubiquitous language of a context |
+|---|---|
+| ![Context map of speculos](docs/contextmap.png) | ![The language of the modelling context](docs/language.png) |
+
+- the `contextmap` view shows contexts with `U`/`D` badges and pattern
+  abbreviations (OHS, PL, CF, ACL, …) at each end of a relation;
+- `domain:<context>` shows a context's language: aggregates as boundaries
+  around their members, associations, generalisations (hollow arrows),
+  translations to other contexts (dotted), and terms from other contexts
+  dashed;
+- the **Language** tab is a searchable glossary with an editor; words of the
+  language are highlighted in descriptions and in the live transcript, and
+  avoided words are struck through.
+
+Lint keeps the language honest: undefined terms, avoided words used in names
+or descriptions, the same word in two contexts without a translation,
+aggregates that cross contexts, unmapped contexts.
+
+The voice grammar understands the language as people speak it:
+
+> “add a core bounded context called sales” · “billing is a generic
+> subdomain” · “billing conforms to sales” · “billing uses an
+> anti-corruption layer for the payments context” · “the order service
+> belongs to the sales context” · “define order as a customer's request to
+> buy products” · “an order is an aggregate” · “an order line is part of the
+> order aggregate” · “an order has one or more order lines” · “a rush order
+> is a kind of order” · “an order is also called a purchase” · “don't say
+> basket, say order” · “add a domain event called order placed” · “order in
+> sales is called sales order in billing” · “show me the context map” ·
+> “show the language of billing”
+
+### Capturing the ubiquitous language in OWL
+
+`speculos export owl` writes the domain model as an OWL 2 ontology in Turtle,
+combined with SKOS for the linguistic side. `speculos import owl` reads one
+back, so a language can be kept in Protégé, a triple store or a corporate
+vocabulary and still be drawn and discussed in speculos.
+
+| speculos | OWL / SKOS |
+|---|---|
+| bounded context | one `owl:Ontology` (also a `spec:BoundedContext`) with its own namespace, `urn:speculos:<model>:<context>#` by default |
+| term | `owl:Class`, `rdfs:subClassOf` the DDD class of its kind (`spec:Aggregate`, `spec:DomainEvent`, `spec:ValueObject`, …) |
+| name, aliases, definition | `skos:prefLabel` + `rdfs:label`, `skos:altLabel`, `skos:definition` |
+| words to avoid | `spec:avoidLabel`, a subproperty of `skos:hiddenLabel` (so search still finds them) |
+| `isA` | `rdfs:subClassOf` |
+| association | `owl:ObjectProperty` with domain and range; cardinality as a qualified cardinality restriction |
+| aggregate membership | `spec:partOfAggregate` |
+| translation between contexts | `skos:closeMatch` (same idea, different model: not `owl:equivalentClass`) |
+| context map | reified `spec:ContextRelationship` with upstream, downstream and patterns |
+| implemented by | `spec:implementedBy` pointing at the C4 element (an individual typed `spec:Container`, …) |
+
+The small vocabulary for DDD and C4 (`urn:speculos:vocabulary#`, in
+[`crates/speculos-core/ontology/speculos.ttl`](crates/speculos-core/ontology/speculos.ttl))
+is included in every export, so the file stands on its own and a reasoner can
+use it: a `spec:Aggregate` is a `spec:Entity`, which is a `spec:DomainConcept`.
+Import accepts speculos exports as well as foreign ontologies: `owl:Class`,
+`rdfs:Class` and `skos:Concept` become terms, `skos:broader` becomes `isA`,
+`skos:exactMatch`/`closeMatch` become translations. Imported content becomes
+ordinary operations, so it can be reviewed, undone and linted like any other
+change.
+
+```bash
+speculos export owl -o domain.ttl
+speculos import owl vocabulary.ttl --context billing --dry-run
+```
+
 ## Architecture
 
 The deterministic parts are Rust; the machine-learning parts are local Python
@@ -61,6 +155,7 @@ models; the browser draws.
 
 ```
 speculos-core (Rust)   metamodel · ops · name resolution · views + roll-up · lint · exports · rule interpreter
+                       domain model (contexts, context map, language) · OWL/SKOS export and import
 speculos (Rust)        CLI + server (axum): live session, undo/redo, file watcher, WebSocket hub, LLM interpreter
 web/ (React + ELK)     layout and rendering, inspector, microphone capture, captions, suggestion review
 voice/ (Python)        sherpa-onnx: VAD → speech recognition → speaker embeddings, one stream per audio source
@@ -161,17 +256,23 @@ directly (the server also picks up direct edits to `speculos.yaml`).
 speculos init [--example]                    create speculos.yaml
 speculos serve [--port 4321] [--interpreter rules|llm|hybrid|off] [--auto-apply]
 speculos show                                outline of the model (ids included)
-speculos views | view <view> [--lens] [--flow]
+speculos views | view <view> [--lens] [--flow]   views include contextmap, domain:<context>
 speculos lint [--strict]
 speculos add <kind> <name> [--in P] [--type T] [--tech T] [-d D] [--team T] [--status S] [--external]
 speculos relate <from> <to> [label] [--tech T] [-i sync|async|data]
-speculos update <target> [--name] [--type] [--tech] [-d] [--team] [--status]
+speculos update <target> [--name] [--type] [--tech] [-d] [--team] [--status] [--context C]
 speculos remove <target> | unrelate <from> <to> | move <target> --in <parent>
 speculos flow <name> --step "a>b:label" ...
+speculos context <name> [-t core|supporting|generic] [-d D] [--namespace IRI] [--remove]
+speculos map <upstream> <downstream> -p open-host-service -p conformist ...
+speculos define <name> [definition] [-c context] [-k kind] [-a alias] [--avoid W] [--aggregate T] [--is-a T] [--maps-to T]
+speculos relate-terms <from> <verb> <to> [--card 1..*]
+speculos glossary [context]
+speculos import owl <file.ttl> [--context C] [--dry-run]
 speculos apply '<json ops>' | -              atomic batch (see skills/speculos/SKILL.md)
 speculos say "<sentence>" [--apply]          try the voice interpreter
 speculos transcript | suggestions | accept <id> | reject <id> | undo | redo
-speculos export yaml|json|outline|mermaid|structurizr [--view V] [-o file]
+speculos export yaml|json|outline|glossary|owl|mermaid|structurizr [--view V] [-o file]
 speculos skill install|print
 ```
 
@@ -193,6 +294,7 @@ elements:
     technology: Go
     team: Checkout
     description: Takes and tracks orders
+    context: sales
   - id: orders-db
     kind: container
     name: Orders DB
@@ -204,6 +306,34 @@ relationships:
   label: Stores orders
   technology: SQL
 flows: []
+contexts:
+- id: sales
+  name: Sales
+  type: core
+  terms:
+  - name: Order
+    kind: aggregate
+    definition: A customer's request to buy products
+    avoid:
+    - basket
+    relations:
+    - verb: contains
+      to: sales.order-line
+      cardinality: 1..*
+    implementedBy:
+    - order-service
+  - name: Order Line
+    kind: entity
+    aggregate: sales.order
+    definition: One product and quantity in an order
+- id: payments
+  name: Payments
+  type: generic
+contextMap:
+- upstream: sales
+  downstream: payments
+  patterns:
+  - open-host-service
 ```
 
 The file is nested for readability, written in a stable order, and is meant to
@@ -231,6 +361,12 @@ This is a first version. Known limitations and next steps:
   word by word. A streaming recogniser could add partial captions.
 - The speaker threshold (`--threshold`, default 0.6) is calibrated on the
   WeSpeaker model and may need tuning for your microphones.
+- The rule grammar covers common phrasings of the language; free-form
+  discussion of meaning is better served by the `llm` or `hybrid` mode.
+- OWL export uses one ontology per context and *punning* (the ontology IRI
+  is also a `spec:BoundedContext` individual), which is valid OWL 2 DL but
+  some tools warn about it. Imported OWL axioms beyond classes, labels,
+  subclassing, object properties and matches are ignored.
 - Next: decision records (ADRs) linked to elements, deployment views, an MCP
   server next to the skill, model diffs between git revisions, and
   server-side SVG export.

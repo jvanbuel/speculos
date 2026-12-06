@@ -387,6 +387,9 @@ impl ContextPattern {
         )
     }
     pub fn label(self) -> String {
+        if self == ContextPattern::CustomerSupplier {
+            return "Customer/supplier".into();
+        }
         let s = self.as_str().replace('-', " ");
         let mut c = s.chars();
         c.next()

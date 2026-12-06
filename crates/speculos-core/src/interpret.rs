@@ -1692,6 +1692,23 @@ fn define(model: &Model, w: &[String], ctx: &Context) -> Option<Command> {
     ops(vec![def.op()])
 }
 
+/// Words that end a synonym or an avoided word: "a proposal *by* some people".
+const QUALIFIERS: &[&str] = &[
+    "by",
+    "in",
+    "when",
+    "sometimes",
+    "too",
+    "as",
+    "but",
+    "because",
+    "although",
+    "here",
+    "there",
+    "anymore",
+    "please",
+];
+
 fn alias(model: &Model, w: &[String], ctx: &Context) -> Option<Command> {
     let (term, other) = if let Some((x, y)) = split_is(
         w,
@@ -1721,8 +1738,12 @@ fn alias(model: &Model, w: &[String], ctx: &Context) -> Option<Command> {
         let (y, x) = split_is(&w[plen(l)..], &["for", "instead of"])?;
         (x.to_vec(), y.to_vec())
     };
-    let other = clean_words(&other);
-    if other.is_empty() {
+    let mut other = clean_words(&other);
+    // "… also called a proposal by some people": keep the word, drop the rest
+    if let Some(i) = other.iter().position(|x| QUALIFIERS.contains(&x.as_str())) {
+        other.truncate(i);
+    }
+    if other.is_empty() || other.len() > 4 {
         return None;
     }
     let mut def = term_target(model, &term, None, ctx)?;
@@ -1765,7 +1786,10 @@ fn avoid(model: &Model, w: &[String], ctx: &Context) -> Option<Command> {
     } else {
         return None;
     };
-    let bad = clean_words(&bad);
+    let mut bad = clean_words(&bad);
+    if let Some(i) = bad.iter().position(|x| QUALIFIERS.contains(&x.as_str())) {
+        bad.truncate(i);
+    }
     if bad.is_empty() || bad.len() > 4 {
         return None;
     }
@@ -2296,7 +2320,7 @@ mod tests {
                 "an order line is part of the order aggregate",
                 "an order has one or more order lines",
                 "a rush order is a kind of order",
-                "an order is also called a purchase",
+                "an order is also called a purchase by some people",
                 "don't say basket, say order",
                 "add a domain event called order placed",
                 "order placed means an order was accepted",

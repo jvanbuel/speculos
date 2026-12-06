@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api';
 import { Icon } from './icons';
-import { accent, speakerColor, type ColorBy } from './theme';
+import { ContextInspector, highlight, lexicon, TermInspector } from './language';
+import { accent, speakerColor, type Paint } from './theme';
 import { ARCHETYPES, archetypeOf, type Element, type Issue, type Kind, type Model, type Segment, type Settings, type Status, type Suggestion } from './types';
 import { startVoice, type VoiceMode, type VoiceSession } from './voice';
 
@@ -12,13 +13,13 @@ const report = (e: unknown) => alert(e instanceof Error ? e.message : String(e))
 export function Outline({
   model,
   selected,
-  colorBy,
+  paint,
   onSelect,
   onOpen,
 }: {
   model: Model;
   selected: string | null;
-  colorBy: ColorBy;
+  paint: Paint;
   onSelect: (id: string) => void;
   onOpen: (id: string) => void;
 }) {
@@ -38,7 +39,7 @@ export function Outline({
           <span className="twisty" onClick={(ev) => (ev.stopPropagation(), setCollapsed((c) => ({ ...c, [e.id]: open })))}>
             {kids.length ? (open ? '▾' : '▸') : ''}
           </span>
-          <Icon name={archetypeOf(e)} size={14} color={accent(e, colorBy)} />
+          <Icon name={archetypeOf(e)} size={14} color={accent(e, paint)} />
           <span className={`tree-name${e.status === 'deprecated' ? ' strike' : ''}`}>{e.name}</span>
           {e.status && e.status !== 'existing' && <span className={`dot ${e.status}`} title={e.status} />}
         </div>
@@ -67,8 +68,30 @@ function Field({ label, value, onCommit, multiline, placeholder }: { label: stri
   );
 }
 
-export function Inspector({ model, id, view, onSelect, onOpen }: { model: Model; id: string | null; view: string; onSelect: (id: string | null) => void; onOpen: (id: string) => void }) {
-  const e = id ? model.elements.find((x) => x.id === id) : undefined;
+export function Inspector({
+  model,
+  id,
+  view,
+  paint,
+  onSelect,
+  onOpen,
+  onNavigate,
+}: {
+  model: Model;
+  id: string | null;
+  view: string;
+  paint: Paint;
+  onSelect: (id: string | null) => void;
+  onOpen: (id: string) => void;
+  onNavigate: (view: string) => void;
+}) {
+  // nodes of grouped views and aggregate boundaries carry prefixed ids
+  const real = id?.startsWith('agg:') ? id.slice(4) : id?.startsWith('ctx:') ? id.split(':').pop()! : id;
+  const term = real ? model.terms?.find((t) => t.id === real) : undefined;
+  if (term) return <TermInspector key={term.id} model={model} term={term} onSelect={onSelect} />;
+  const context = real ? model.contexts?.find((c) => c.id === real) : undefined;
+  if (context) return <ContextInspector key={context.id} model={model} context={context} paint={paint} onSelect={onSelect} onNavigate={onNavigate} />;
+  const e = real ? model.elements.find((x) => x.id === real) : undefined;
   if (!e) return <AddElement model={model} view={view} onAdded={onSelect} />;
   const update = (set: Record<string, unknown>) => api.ops([{ op: 'update', target: e.id, set }]).catch(report);
   const name = (x: string) => model.elements.find((el) => el.id === x)?.name ?? x;
@@ -78,7 +101,7 @@ export function Inspector({ model, id, view, onSelect, onOpen }: { model: Model;
   return (
     <div className="inspector">
       <div className="insp-head">
-        <Icon name={archetypeOf(e)} size={18} color={accent(e, 'level')} />
+        <Icon name={archetypeOf(e)} size={18} color={accent(e, { ...paint, by: 'level' })} />
         <div>
           <div className="insp-kind">{e.kind}{e.parent ? ` in ${name(e.parent)}` : ''}</div>
           <div className="insp-id">#{e.id}</div>
@@ -110,6 +133,19 @@ export function Inspector({ model, id, view, onSelect, onOpen }: { model: Model;
       </div>
       <Field label="Technology" value={e.technology} placeholder="e.g. Rust, axum" onCommit={(v) => update({ technology: v })} />
       <Field label="Description" value={e.description} multiline onCommit={(v) => update({ description: v })} />
+      {(model.contexts ?? []).length > 0 && e.kind !== 'person' && (
+        <label className="field">
+          <span>Bounded context</span>
+          <select value={e.context ?? ''} onChange={(ev) => update({ context: ev.target.value })}>
+            <option value="">{paint.elementContext.get(e.id) && !e.context ? `inherited: ${model.contexts!.find((c) => c.id === paint.elementContext.get(e.id))?.name}` : '—'}</option>
+            {model.contexts!.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <div className="row2">
         <Field label="Team" value={e.team} onCommit={(v) => update({ team: v })} />
         {e.kind === 'system' && (
@@ -253,7 +289,8 @@ export function Issues({ issues, onSelect }: { issues: Issue[]; onSelect: (id: s
 
 /* ------------------------------------------------------------------ voice */
 
-export function VoicePanel({ settings, transcript, suggestions }: { settings: Settings | null; transcript: Segment[]; suggestions: Suggestion[] }) {
+export function VoicePanel({ model, settings, transcript, suggestions }: { model: Model | null; settings: Settings | null; transcript: Segment[]; suggestions: Suggestion[] }) {
+  const lex = useMemo(() => lexicon(model), [model]);
   const [name, setName] = useState(() => localStorage.getItem('speculos.name') ?? '');
   const [mode, setMode] = useState<VoiceMode>('personal');
   const [status, setStatus] = useState<string>('idle');
@@ -362,7 +399,7 @@ export function VoicePanel({ settings, transcript, suggestions }: { settings: Se
         {transcript.map((s) => (
           <div key={s.id} className="seg">
             <span className="speaker" style={{ color: speakerColor(s.speaker) }}>{s.speaker}</span>
-            <span>{s.text}</span>
+            <span>{highlight(s.text, lex)}</span>
           </div>
         ))}
       </div>
