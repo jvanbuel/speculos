@@ -1,0 +1,498 @@
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { Glyph } from './icons';
+import { DESC_LINE, FONT, KIND_Y, NAME_Y, TECH_Y, descStart, measure, shapeTop, type Layout, type PlacedEdge, type PlacedNode, type Point } from './layout';
+import { accent, STATUS, type ColorBy } from './theme';
+import { archetypeOf, type FlowHighlight } from './types';
+
+export interface CanvasHandle {
+  fit: (animate?: boolean) => void;
+  exportSvg: () => string;
+}
+
+interface Props {
+  layout: Layout | null;
+  /** The view the layout was computed for (may lag behind viewKey). */
+  layoutKey?: string;
+  viewKey: string;
+  colorBy: ColorBy;
+  selected: string | null;
+  flow?: FlowHighlight[];
+  flowStep: number;
+  onSelect: (id: string | null) => void;
+  onZoom: (view: string) => void;
+}
+
+interface Transform {
+  x: number;
+  y: number;
+  k: number;
+}
+
+const EDGE = '#5d6b85';
+const EDGE_HI = '#e2e8f0';
+const FLOW = '#fbbf24';
+
+function roundedPath(pts: Point[], r = 10): string {
+  if (pts.length < 2) return '';
+  let d = `M${pts[0].x},${pts[0].y}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const p = pts[i - 1], c = pts[i], n = pts[i + 1];
+    const d1 = Math.hypot(c.x - p.x, c.y - p.y), d2 = Math.hypot(n.x - c.x, n.y - c.y);
+    const rr = Math.min(r, d1 / 2, d2 / 2);
+    const a = { x: c.x - ((c.x - p.x) / d1) * rr, y: c.y - ((c.y - p.y) / d1) * rr };
+    const b = { x: c.x + ((n.x - c.x) / d2) * rr, y: c.y + ((n.y - c.y) / d2) * rr };
+    d += ` L${a.x},${a.y} Q${c.x},${c.y} ${b.x},${b.y}`;
+  }
+  const last = pts[pts.length - 1];
+  return `${d} L${last.x},${last.y}`;
+}
+
+function midpoint(pts: Point[]): Point {
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+  let half = total / 2;
+  for (let i = 1; i < pts.length; i++) {
+    const seg = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    if (half <= seg) {
+      const t = seg ? half / seg : 0;
+      return { x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t, y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t };
+    }
+    half -= seg;
+  }
+  return pts[0];
+}
+
+function truncate(text: string, width: number, font: string): string {
+  if (measure(text, font) <= width) return text;
+  let t = text;
+  while (t.length > 1 && measure(`${t}…`, font) > width) t = t.slice(0, -1);
+  return `${t}…`;
+}
+
+/** Outline of a node, by archetype. */
+function outline(type: string, kind: string, w: number, h: number): { d: string; extra?: string } {
+  const r = kind === 'system' ? 18 : 14;
+  const rect = (y0: number, rr: number) =>
+    `M${rr},${y0} H${w - rr} Q${w},${y0} ${w},${y0 + rr} V${h - rr} Q${w},${h} ${w - rr},${h} H${rr} Q0,${h} 0,${h - rr} V${y0 + rr} Q0,${y0} ${rr},${y0} Z`;
+  switch (type) {
+    case 'person':
+    case 'team':
+    case 'role':
+      return { d: rect(20, 22) };
+    case 'database':
+    case 'cache':
+    case 'repository': {
+      const ry = 10;
+      return {
+        d: `M0,${ry} A${w / 2},${ry} 0 0 1 ${w},${ry} V${h - ry} A${w / 2},${ry} 0 0 1 0,${h - ry} Z`,
+        extra: `M0,${ry} A${w / 2},${ry} 0 0 0 ${w},${ry}`,
+      };
+    }
+    case 'queue':
+    case 'topic': {
+      const rx = 22;
+      return {
+        d: `M${rx},0 H${w - rx} A${rx},${h / 2} 0 0 1 ${w - rx},${h} H${rx} A${rx},${h / 2} 0 0 1 ${rx},0 Z`,
+        extra: `M${w - rx},0 A${rx},${h / 2} 0 0 0 ${w - rx},${h}`,
+      };
+    }
+    case 'file':
+    case 'library': {
+      const f = 18;
+      return { d: `M10,0 H${w - f} L${w},${f} V${h - 10} Q${w},${h} ${w - 10},${h} H10 Q0,${h} 0,${h - 10} V10 Q0,0 10,0 Z`, extra: `M${w - f},0 V${f} H${w}` };
+    }
+    case 'function':
+    case 'gateway': {
+      const c = 14;
+      return { d: `M${c},0 H${w - c} L${w},${c} V${h - c} L${w - c},${h} H${c} L0,${h - c} V${c} Z` };
+    }
+    case 'mobile':
+      return { d: rect(0, 24), extra: `M${w / 2 - 14},8 H${w / 2 + 14}` };
+    case 'component':
+      return { d: rect(0, 10), extra: `M-6,18 h12 v10 h-12 z M-6,36 h12 v10 h-12 z` };
+    default:
+      return { d: rect(0, r) };
+  }
+}
+
+function NodeShape({ p, color, selected, dim, onSelect, onZoom }: { p: PlacedNode; color: string; selected: boolean; dim: boolean; onSelect: () => void; onZoom: () => void }) {
+  const n = p.node;
+  const type = archetypeOf(n);
+  const top = shapeTop(n);
+  const { d, extra } = outline(type, n.kind, p.w, p.h);
+  const status = n.status ?? 'existing';
+  const kindLabel = n.external
+    ? `EXTERNAL ${n.kind.toUpperCase()}`
+    : type === n.kind
+      ? n.kind.toUpperCase()
+      : `${n.kind.toUpperCase()} · ${type.toUpperCase()}`;
+  const badge = status !== 'existing' ? status.toUpperCase() : null;
+  const gid = `g-${n.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+  return (
+    <g
+      className={`node${dim ? ' dim' : ''}`}
+      style={{ transform: `translate(${p.x}px, ${p.y}px)`, opacity: status === 'deprecated' ? 0.6 : undefined }}
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect();
+      }}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        if (n.zoom) onZoom();
+      }}
+    >
+      <defs>
+        <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor={color} stopOpacity={0.16} />
+          <stop offset="0.55" stopColor={color} stopOpacity={0.05} />
+          <stop offset="1" stopColor={color} stopOpacity={0.02} />
+        </linearGradient>
+      </defs>
+      {selected && <path d={d} fill="none" stroke={color} strokeWidth={7} strokeOpacity={0.28} />}
+      <path d={d} fill="#0f1729" />
+      <path d={d} fill={`url(#${gid})`} stroke={color} strokeOpacity={selected ? 1 : 0.7} strokeWidth={selected ? 2 : 1.4} strokeDasharray={status === 'proposed' ? '7 5' : undefined} />
+      {extra && <path d={extra} fill={type === 'component' ? '#0f1729' : 'none'} stroke={color} strokeOpacity={0.7} strokeWidth={1.4} />}
+      {(type === 'person' || type === 'team' || type === 'role') && (
+        <g>
+          <circle cx={p.w / 2} cy={20} r={19} fill="#0f1729" stroke={color} strokeOpacity={0.7} strokeWidth={1.4} />
+          <Glyph name={type} x={p.w / 2 - 10} y={10} size={20} color={color} />
+        </g>
+      )}
+      {(type === 'webapp' || type === 'desktop') && (
+        <g>
+          <line x1={0} x2={p.w} y1={20} y2={20} stroke={color} strokeOpacity={0.35} />
+          {[0, 1, 2].map((i) => (
+            <circle key={i} cx={16 + i * 11} cy={10} r={3} fill={color} fillOpacity={0.55} />
+          ))}
+        </g>
+      )}
+      <g transform={`translate(0, ${top})`}>
+        {!(type === 'person' || type === 'team' || type === 'role') && (
+          <g>
+            <circle cx={28} cy={KIND_Y - 4} r={13} fill={color} fillOpacity={0.14} />
+            <Glyph name={type} x={20} y={KIND_Y - 12} size={16} color={color} />
+          </g>
+        )}
+        <text
+          x={type === 'person' || type === 'team' || type === 'role' ? 16 : 50}
+          y={KIND_Y}
+          fill={color}
+          fontSize={9.5}
+          fontWeight={600}
+          letterSpacing="0.09em"
+          fontFamily={FONT}
+        >
+          {kindLabel}
+        </text>
+        {badge && (
+          <g transform={`translate(${p.w - 14 - measure(badge, `700 9px ${FONT}`) - 14}, ${KIND_Y - 13})`}>
+            <rect width={measure(badge, `700 9px ${FONT}`) + 14} height={17} rx={8.5} fill={STATUS[status]} fillOpacity={0.16} stroke={STATUS[status]} strokeOpacity={0.6} />
+            <text x={7} y={12} fontSize={9} fontWeight={700} letterSpacing="0.06em" fill={STATUS[status]} fontFamily={FONT}>
+              {badge}
+            </text>
+          </g>
+        )}
+        <text x={16} y={NAME_Y} fill="#f1f5f9" fontSize={15} fontWeight={650} fontFamily={FONT} textDecoration={status === 'deprecated' ? 'line-through' : undefined}>
+          {truncate(n.name, p.w - 32, `650 15px ${FONT}`)}
+        </text>
+        {n.technology && (
+          <text x={16} y={TECH_Y} fill="#8ea0bd" fontSize={11} fontFamily={`ui-monospace, 'JetBrains Mono', SFMono-Regular, Menlo, monospace`}>
+            {truncate(n.technology, p.w - 32, `11px ui-monospace, monospace`)}
+          </text>
+        )}
+        {p.descLines.map((l, i) => (
+          <text key={i} x={16} y={descStart(n) + i * DESC_LINE} fill="#a3b1c6" fontSize={12} fontFamily={FONT}>
+            {l}
+          </text>
+        ))}
+      </g>
+      {n.team && (
+        <text x={p.w - 16} y={p.h - (n.zoom ? 26 : 12) - (type === 'database' || type === 'cache' ? 8 : 0)} textAnchor="end" fill="#64748b" fontSize={10} fontFamily={FONT}>
+          {n.team}
+        </text>
+      )}
+      {n.zoom && (
+        <g className="zoom-hint" onClick={(e) => (e.stopPropagation(), onZoom())}>
+          <text x={16} y={p.h - 12 - (type === 'database' || type === 'cache' ? 8 : 0)} fill={color} fontSize={10.5} fontWeight={600} fontFamily={FONT}>
+            {`⤢  ${n.childCount} inside`}
+          </text>
+        </g>
+      )}
+    </g>
+  );
+}
+
+function Boundary({ p, color, selected, onSelect }: { p: PlacedNode; color: string; selected: boolean; onSelect: () => void }) {
+  const n = p.node;
+  const type = archetypeOf(n);
+  return (
+    <g className="boundary" transform={`translate(${p.x}, ${p.y})`} onClick={(e) => (e.stopPropagation(), onSelect())}>
+      <rect width={p.w} height={p.h} rx={22} fill={color} fillOpacity={0.045} stroke={color} strokeOpacity={selected ? 0.9 : 0.42} strokeWidth={selected ? 1.8 : 1.2} strokeDasharray="8 6" />
+      <rect width={p.w} height={46} rx={22} fill={color} fillOpacity={0.05} />
+      <Glyph name={type} x={20} y={15} size={16} color={color} />
+      <text x={44} y={28} fill="#e2e8f0" fontSize={14} fontWeight={650} fontFamily={FONT}>
+        {n.name}
+      </text>
+      <text x={44 + measure(n.name, `650 14px ${FONT}`) + 10} y={28} fill={color} fontSize={9.5} fontWeight={600} letterSpacing="0.09em" fontFamily={FONT}>
+        {`${n.kind.toUpperCase()} BOUNDARY${n.technology ? ` · ${n.technology.toUpperCase()}` : ''}`}
+      </text>
+    </g>
+  );
+}
+
+function EdgeShape({ e, state, step }: { e: PlacedEdge; state: 'normal' | 'hi' | 'dim' | 'flow' | 'flow-current'; step?: number[] }) {
+  const ed = e.edge;
+  const proposed = ed.status === 'proposed';
+  const color = state === 'flow' || state === 'flow-current' ? FLOW : state === 'hi' ? EDGE_HI : proposed ? STATUS.proposed : EDGE;
+  const marker = state === 'flow' || state === 'flow-current' ? 'flow' : state === 'hi' ? 'hi' : proposed ? 'proposed' : 'normal';
+  const d = roundedPath(e.points);
+  const dash = ed.interaction === 'async' ? '7 6' : ed.interaction === 'data' ? '1.5 5' : undefined;
+  const l = e.label;
+  const anchor = l ? { x: l.x + l.w / 2, y: l.y + l.h / 2 } : midpoint(e.points);
+  return (
+    <g className={`edge ${state}`}>
+      <path d={d} fill="none" stroke="transparent" strokeWidth={14} />
+      {state === 'flow-current' && <path d={d} fill="none" stroke={FLOW} strokeOpacity={0.25} strokeWidth={9} strokeLinecap="round" />}
+      <path
+        className={ed.interaction === 'async' ? 'flowing' : undefined}
+        d={d}
+        fill="none"
+        stroke={color}
+        strokeWidth={state === 'flow-current' ? 2.4 : state === 'hi' || state === 'flow' ? 2 : 1.5}
+        strokeDasharray={dash}
+        strokeLinecap="round"
+        markerEnd={`url(#arrow-${marker})`}
+      >
+        <title>{`${ed.label ?? ''}${ed.relationships.length > 1 ? `\n${ed.relationships.join('\n')}` : ''}`}</title>
+      </path>
+      {l && (ed.label || ed.technology) && (
+        <g transform={`translate(${l.x}, ${l.y})`}>
+          <rect width={l.w} height={l.h} rx={7} fill="#0b1222" stroke={state === 'flow' || state === 'flow-current' ? FLOW : '#26324d'} strokeOpacity={state === 'flow' || state === 'flow-current' ? 0.7 : 1} />
+          {ed.label && (
+            <text x={l.w / 2} y={16} textAnchor="middle" fill={state === 'dim' ? '#64748b' : '#d4dcea'} fontSize={11.5} fontWeight={500} fontFamily={FONT}>
+              {truncate(ed.label, l.w - 12, `500 11.5px ${FONT}`)}
+            </text>
+          )}
+          {ed.technology && (
+            <text x={l.w / 2} y={ed.label ? 30 : 16} textAnchor="middle" fill="#71819e" fontSize={10.5} fontFamily={FONT}>
+              {truncate(`[${ed.technology}]`, l.w - 12, `10.5px ${FONT}`)}
+            </text>
+          )}
+        </g>
+      )}
+      {step?.map((s, i) => (
+        <g key={s} transform={`translate(${(l ? l.x : anchor.x) - 12 + i * 22}, ${(l ? l.y : anchor.y) - 12})`}>
+          <circle r={11} cx={0} cy={0} fill={FLOW} />
+          <text textAnchor="middle" y={4} fontSize={11} fontWeight={800} fill="#1a1405" fontFamily={FONT}>
+            {s}
+          </text>
+        </g>
+      ))}
+    </g>
+  );
+}
+
+export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, layoutKey, viewKey, colorBy, selected, flow, flowStep, onSelect, onZoom }, ref) {
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [t, setT] = useState<Transform>({ x: 0, y: 0, k: 1 });
+  const [animating, setAnimating] = useState(false);
+  const [hover, setHover] = useState<string | null>(null);
+  const drag = useRef<{ x: number; y: number; tx: number; ty: number; moved: boolean } | null>(null);
+  const lastFitKey = useRef<string>('');
+
+  const fit = useCallback(
+    (animate = true) => {
+      const svg = svgRef.current;
+      if (!svg || !layout || !layout.width) return;
+      const { width, height } = svg.getBoundingClientRect();
+      const pad = 56;
+      const k = Math.min((width - pad * 2) / layout.width, (height - pad * 2) / layout.height, 1.15);
+      const x = (width - layout.width * k) / 2;
+      const y = Math.max(pad, (height - layout.height * k) / 2);
+      setAnimating(animate);
+      setT({ x, y, k });
+      if (animate) setTimeout(() => setAnimating(false), 450);
+    },
+    [layout],
+  );
+
+  // Fit once per view, when the layout for that view has arrived.
+  useEffect(() => {
+    if (layout && layoutKey === viewKey && lastFitKey.current !== viewKey) {
+      lastFitKey.current = viewKey;
+      fit(true);
+    }
+  }, [layout, layoutKey, viewKey, fit]);
+
+  useEffect(() => {
+    const onResize = () => fit(false);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [fit]);
+
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const onWheel = (ev: WheelEvent) => {
+      ev.preventDefault();
+      const r = svg.getBoundingClientRect();
+      const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+      setAnimating(false);
+      setT((cur) => {
+        if (!ev.ctrlKey && Math.abs(ev.deltaX) > Math.abs(ev.deltaY) * 0.5 && ev.deltaMode === 0 && Math.abs(ev.deltaX) > 0) {
+          return { ...cur, x: cur.x - ev.deltaX, y: cur.y - ev.deltaY };
+        }
+        const factor = Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0015));
+        const k = Math.max(0.15, Math.min(3, cur.k * factor));
+        return { k, x: mx - ((mx - cur.x) * k) / cur.k, y: my - ((my - cur.y) * k) / cur.k };
+      });
+    };
+    svg.addEventListener('wheel', onWheel, { passive: false });
+    return () => svg.removeEventListener('wheel', onWheel);
+  }, []);
+
+  useImperativeHandle(ref, () => ({
+    fit,
+    exportSvg: () => {
+      if (!layout || !svgRef.current) return '';
+      const clone = svgRef.current.cloneNode(true) as SVGSVGElement;
+      const pad = 32;
+      clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      clone.setAttribute('viewBox', `${-pad} ${-pad} ${layout.width + pad * 2} ${layout.height + pad * 2}`);
+      clone.setAttribute('width', String(layout.width + pad * 2));
+      clone.setAttribute('height', String(layout.height + pad * 2));
+      const world = clone.querySelector('.world') as SVGGElement | null;
+      world?.setAttribute('style', '');
+      clone.querySelectorAll('.node').forEach((g) => {
+        const m = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec((g as SVGGElement).style.transform);
+        if (m) g.setAttribute('transform', `translate(${m[1]}, ${m[2]})`);
+        (g as SVGGElement).style.transform = '';
+      });
+      clone.querySelector('.grid')?.remove();
+      const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      bg.setAttribute('x', String(-pad));
+      bg.setAttribute('y', String(-pad));
+      bg.setAttribute('width', String(layout.width + pad * 2));
+      bg.setAttribute('height', String(layout.height + pad * 2));
+      bg.setAttribute('fill', '#0b1020');
+      clone.insertBefore(bg, clone.firstChild);
+      return new XMLSerializer().serializeToString(clone);
+    },
+  }));
+
+  // Flow state: which edges are part of the flow, up to the current step.
+  const flowInfo = useMemo(() => {
+    if (!flow || flowStep <= 0) return null;
+    const steps = new Map<string, number[]>();
+    const nodes = new Set<string>();
+    let current: string | null = null;
+    for (const s of flow) {
+      if (s.index > flowStep) break;
+      nodes.add(s.from);
+      nodes.add(s.to);
+      if (s.edge) {
+        steps.set(s.edge, [...(steps.get(s.edge) ?? []), s.index]);
+        if (s.index === flowStep) current = s.edge;
+      }
+    }
+    return { steps, nodes, current };
+  }, [flow, flowStep]);
+
+  const connected = useMemo(() => {
+    if (!hover || !layout) return null;
+    const s = new Set<string>([hover]);
+    for (const e of layout.edges) {
+      if (e.edge.from === hover) s.add(e.edge.to);
+      if (e.edge.to === hover) s.add(e.edge.from);
+    }
+    return s;
+  }, [hover, layout]);
+
+  const onPointerDown = (ev: React.PointerEvent) => {
+    if (ev.button !== 0) return;
+    drag.current = { x: ev.clientX, y: ev.clientY, tx: t.x, ty: t.y, moved: false };
+    (ev.currentTarget as Element).setPointerCapture(ev.pointerId);
+  };
+  const onPointerMove = (ev: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d) return;
+    const dx = ev.clientX - d.x, dy = ev.clientY - d.y;
+    if (Math.abs(dx) + Math.abs(dy) > 3) d.moved = true;
+    if (d.moved) {
+      setAnimating(false);
+      setT((cur) => ({ ...cur, x: d.tx + dx, y: d.ty + dy }));
+    }
+  };
+  const onPointerUp = () => {
+    const d = drag.current;
+    drag.current = null;
+    if (d && !d.moved) onSelect(null);
+  };
+
+  return (
+    <svg
+      ref={svgRef}
+      className={`canvas${drag.current?.moved ? ' dragging' : ''}`}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+    >
+      <defs>
+        <pattern id="dots" width={24} height={24} patternUnits="userSpaceOnUse" patternTransform={`translate(${t.x},${t.y}) scale(${t.k})`}>
+          <circle cx={1} cy={1} r={1} fill="#1d2840" />
+        </pattern>
+        {(
+          [
+            ['normal', EDGE],
+            ['hi', EDGE_HI],
+            ['proposed', STATUS.proposed],
+            ['flow', FLOW],
+          ] as const
+        ).map(([id, c]) => (
+          <marker key={id} id={`arrow-${id}`} viewBox="0 0 10 10" refX={9} refY={5} markerWidth={7} markerHeight={7} orient="auto-start-reverse">
+            <path d="M1,1.5 L9,5 L1,8.5 Q3,5 1,1.5 Z" fill={c} />
+          </marker>
+        ))}
+      </defs>
+      <rect className="grid" width="100%" height="100%" fill="url(#dots)" />
+      <g className={`world${animating ? ' animating' : ''}`} style={{ transform: `translate(${t.x}px, ${t.y}px) scale(${t.k})` }} key={viewKey}>
+        {layout?.nodes
+          .filter((p) => p.node.isBoundary)
+          .map((p) => (
+            <Boundary key={p.node.id} p={p} color={accent(p.node, colorBy)} selected={selected === p.node.id} onSelect={() => onSelect(p.node.id)} />
+          ))}
+        {layout?.edges.map((e) => {
+          const flowSteps = flowInfo?.steps.get(e.edge.id);
+          const state = flowInfo
+            ? flowSteps
+              ? flowInfo.current === e.edge.id
+                ? 'flow-current'
+                : 'flow'
+              : 'dim'
+            : connected
+              ? connected.has(e.edge.from) && connected.has(e.edge.to) && (e.edge.from === hover || e.edge.to === hover)
+                ? 'hi'
+                : 'dim'
+              : selected && (e.edge.from === selected || e.edge.to === selected)
+                ? 'hi'
+                : 'normal';
+          return <EdgeShape key={e.edge.id} e={e} state={state} step={flowSteps} />;
+        })}
+        {layout?.nodes
+          .filter((p) => !p.node.isBoundary)
+          .map((p) => (
+            <g key={p.node.id} onPointerEnter={() => setHover(p.node.id)} onPointerLeave={() => setHover((h) => (h === p.node.id ? null : h))}>
+              <NodeShape
+                p={p}
+                color={accent(p.node, colorBy)}
+                selected={selected === p.node.id}
+                dim={(flowInfo ? !flowInfo.nodes.has(p.node.id) : false) || (connected ? !connected.has(p.node.id) : false)}
+                onSelect={() => onSelect(p.node.id)}
+                onZoom={() => p.node.zoom && onZoom(p.node.zoom)}
+              />
+            </g>
+          ))}
+      </g>
+    </svg>
+  );
+});

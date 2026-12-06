@@ -1,0 +1,13 @@
+[package]
+name = "speculos-core"
+description = "Deterministic core of speculos: the architecture metamodel, operations, views, lint and the rule-based voice interpreter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+thiserror.workspace = true
+strsim.workspace = true

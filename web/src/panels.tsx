@@ -1,0 +1,375 @@
+import { useEffect, useRef, useState } from 'react';
+import { api } from './api';
+import { Icon } from './icons';
+import { accent, speakerColor, type ColorBy } from './theme';
+import { ARCHETYPES, archetypeOf, type Element, type Issue, type Kind, type Model, type Segment, type Settings, type Status, type Suggestion } from './types';
+import { startVoice, type VoiceMode, type VoiceSession } from './voice';
+
+const report = (e: unknown) => alert(e instanceof Error ? e.message : String(e));
+
+/* ---------------------------------------------------------------- outline */
+
+export function Outline({
+  model,
+  selected,
+  colorBy,
+  onSelect,
+  onOpen,
+}: {
+  model: Model;
+  selected: string | null;
+  colorBy: ColorBy;
+  onSelect: (id: string) => void;
+  onOpen: (id: string) => void;
+}) {
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const children = (p?: string) => model.elements.filter((e) => (e.parent ?? undefined) === p);
+  const row = (e: Element, depth: number): React.ReactNode => {
+    const kids = children(e.id);
+    const open = !collapsed[e.id];
+    return (
+      <div key={e.id}>
+        <div
+          className={`tree-row${selected === e.id ? ' active' : ''}`}
+          style={{ paddingLeft: 10 + depth * 14 }}
+          onClick={() => onSelect(e.id)}
+          onDoubleClick={() => onOpen(e.id)}
+        >
+          <span className="twisty" onClick={(ev) => (ev.stopPropagation(), setCollapsed((c) => ({ ...c, [e.id]: open })))}>
+            {kids.length ? (open ? '▾' : '▸') : ''}
+          </span>
+          <Icon name={archetypeOf(e)} size={14} color={accent(e, colorBy)} />
+          <span className={`tree-name${e.status === 'deprecated' ? ' strike' : ''}`}>{e.name}</span>
+          {e.status && e.status !== 'existing' && <span className={`dot ${e.status}`} title={e.status} />}
+        </div>
+        {open && kids.map((k) => row(k, depth + 1))}
+      </div>
+    );
+  };
+  return <div className="tree">{children(undefined).map((e) => row(e, 0))}</div>;
+}
+
+/* -------------------------------------------------------------- inspector */
+
+function Field({ label, value, onCommit, multiline, placeholder }: { label: string; value?: string; onCommit: (v: string) => void; multiline?: boolean; placeholder?: string }) {
+  const [v, setV] = useState(value ?? '');
+  useEffect(() => setV(value ?? ''), [value]);
+  const commit = () => v !== (value ?? '') && onCommit(v);
+  return (
+    <label className="field">
+      <span>{label}</span>
+      {multiline ? (
+        <textarea value={v} placeholder={placeholder} rows={3} onChange={(e) => setV(e.target.value)} onBlur={commit} />
+      ) : (
+        <input value={v} placeholder={placeholder} onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
+      )}
+    </label>
+  );
+}
+
+export function Inspector({ model, id, view, onSelect, onOpen }: { model: Model; id: string | null; view: string; onSelect: (id: string | null) => void; onOpen: (id: string) => void }) {
+  const e = id ? model.elements.find((x) => x.id === id) : undefined;
+  if (!e) return <AddElement model={model} view={view} onAdded={onSelect} />;
+  const update = (set: Record<string, unknown>) => api.ops([{ op: 'update', target: e.id, set }]).catch(report);
+  const name = (x: string) => model.elements.find((el) => el.id === x)?.name ?? x;
+  const out = model.relationships.filter((r) => r.from === e.id);
+  const inc = model.relationships.filter((r) => r.to === e.id);
+  const kids = model.elements.filter((x) => x.parent === e.id);
+  return (
+    <div className="inspector">
+      <div className="insp-head">
+        <Icon name={archetypeOf(e)} size={18} color={accent(e, 'level')} />
+        <div>
+          <div className="insp-kind">{e.kind}{e.parent ? ` in ${name(e.parent)}` : ''}</div>
+          <div className="insp-id">#{e.id}</div>
+        </div>
+        {kids.length > 0 && (
+          <button className="btn small" onClick={() => onOpen(e.id)}>
+            Open ⤢
+          </button>
+        )}
+      </div>
+      <Field label="Name" value={e.name} onCommit={(v) => update({ name: v })} />
+      <div className="row2">
+        <label className="field">
+          <span>Type</span>
+          <select value={archetypeOf(e)} onChange={(ev) => update({ type: ev.target.value })}>
+            {ARCHETYPES[e.kind].map((a) => (
+              <option key={a}>{a}</option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>Status</span>
+          <select value={e.status ?? 'existing'} onChange={(ev) => update({ status: ev.target.value as Status })}>
+            {['existing', 'proposed', 'deprecated', 'removed'].map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <Field label="Technology" value={e.technology} placeholder="e.g. Rust, axum" onCommit={(v) => update({ technology: v })} />
+      <Field label="Description" value={e.description} multiline onCommit={(v) => update({ description: v })} />
+      <div className="row2">
+        <Field label="Team" value={e.team} onCommit={(v) => update({ team: v })} />
+        {e.kind === 'system' && (
+          <label className="field check">
+            <input type="checkbox" checked={!!e.external} onChange={(ev) => update({ external: ev.target.checked })} /> External
+          </label>
+        )}
+      </div>
+      <div className="section-title">Relationships</div>
+      <div className="rels">
+        {out.map((r) => (
+          <div key={r.id} className="rel">
+            <span className="arrow">{r.interaction === 'async' ? '⇢' : '→'}</span>
+            <a onClick={() => onSelect(r.to)}>{name(r.to)}</a>
+            <span className="muted">{r.label}</span>
+            <button className="x" title="Remove" onClick={() => api.ops([{ op: 'unrelate', id: r.id }]).catch(report)}>×</button>
+          </div>
+        ))}
+        {inc.map((r) => (
+          <div key={r.id} className="rel">
+            <span className="arrow">←</span>
+            <a onClick={() => onSelect(r.from)}>{name(r.from)}</a>
+            <span className="muted">{r.label}</span>
+            <button className="x" title="Remove" onClick={() => api.ops([{ op: 'unrelate', id: r.id }]).catch(report)}>×</button>
+          </div>
+        ))}
+        {out.length + inc.length === 0 && <div className="muted small">Not connected yet.</div>}
+      </div>
+      <AddRelationship model={model} from={e} />
+      <button className="btn danger" onClick={() => confirm(`Remove ${e.name}${kids.length ? ' and everything inside it' : ''}?`) && api.ops([{ op: 'remove', target: e.id }]).then(() => onSelect(null)).catch(report)}>
+        Remove {e.kind}
+      </button>
+    </div>
+  );
+}
+
+function AddRelationship({ model, from }: { model: Model; from: Element }) {
+  const [to, setTo] = useState('');
+  const [label, setLabel] = useState('');
+  const [tech, setTech] = useState('');
+  const [interaction, setInteraction] = useState('sync');
+  const submit = () =>
+    to &&
+    api
+      .ops([{ op: 'relate', from: from.id, to, label: label || undefined, technology: tech || undefined, interaction }])
+      .then(() => (setTo(''), setLabel(''), setTech('')))
+      .catch(report);
+  return (
+    <div className="add-rel">
+      <select value={to} onChange={(e) => setTo(e.target.value)}>
+        <option value="">Connect to…</option>
+        {model.elements.filter((x) => x.id !== from.id).map((x) => (
+          <option key={x.id} value={x.id}>
+            {x.name} ({x.kind})
+          </option>
+        ))}
+      </select>
+      {to && (
+        <>
+          <input placeholder="Label, e.g. Places orders" value={label} onChange={(e) => setLabel(e.target.value)} />
+          <div className="row2">
+            <input placeholder="Technology" value={tech} onChange={(e) => setTech(e.target.value)} />
+            <select value={interaction} onChange={(e) => setInteraction(e.target.value)}>
+              <option value="sync">sync</option>
+              <option value="async">async</option>
+              <option value="data">data</option>
+            </select>
+          </div>
+          <button className="btn" onClick={submit}>Add relationship</button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function AddElement({ model, view, onAdded }: { model: Model; view: string; onAdded: (id: string) => void }) {
+  const [focusKind, focus] = view.includes(':') ? view.split(':') : ['landscape', ''];
+  const defaultKind: Kind = focusKind === 'containers' ? 'container' : focusKind === 'components' ? 'component' : 'system';
+  const [kind, setKind] = useState<Kind>(defaultKind);
+  const [name, setName] = useState('');
+  const [parent, setParent] = useState('');
+  useEffect(() => {
+    setKind(defaultKind);
+    setParent(focusKind === 'containers' || focusKind === 'components' ? focus : '');
+  }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
+  const parents = model.elements.filter((e) => (kind === 'container' ? e.kind === 'system' : kind === 'component' ? e.kind === 'container' : false));
+  const submit = () =>
+    name.trim() &&
+    api
+      .ops([{ op: 'add', kind, name, in: parent || undefined }])
+      .then((r) => {
+        setName('');
+        const m = /\(([^)]+)\)$/.exec(r.changes[0] ?? '');
+        if (m) onAdded(m[1]);
+      })
+      .catch(report);
+  return (
+    <div className="inspector">
+      <div className="empty-hint">
+        Select an element to inspect it. Double-click to zoom in. Or add something:
+      </div>
+      <div className="row2">
+        <select value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
+          {(['person', 'system', 'container', 'component'] as Kind[]).map((k) => (
+            <option key={k}>{k}</option>
+          ))}
+        </select>
+        {parents.length > 0 && (
+          <select value={parent} onChange={(e) => setParent(e.target.value)}>
+            <option value="">in…</option>
+            {parents.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      <input placeholder={`New ${kind} name`} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} />
+      <button className="btn" onClick={submit}>Add {kind}</button>
+    </div>
+  );
+}
+
+/* ----------------------------------------------------------------- issues */
+
+export function Issues({ issues, onSelect }: { issues: Issue[]; onSelect: (id: string) => void }) {
+  if (!issues.length) return <div className="empty-hint">No issues. The model is consistent.</div>;
+  return (
+    <div className="issues">
+      {issues.map((i, n) => (
+        <div key={n} className={`issue ${i.severity}`} onClick={() => i.target && onSelect(i.target)}>
+          <span className="sev">{i.severity}</span>
+          <span>{i.message}</span>
+          <span className="rule">{i.rule}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ voice */
+
+export function VoicePanel({ settings, transcript, suggestions }: { settings: Settings | null; transcript: Segment[]; suggestions: Suggestion[] }) {
+  const [name, setName] = useState(() => localStorage.getItem('speculos.name') ?? '');
+  const [mode, setMode] = useState<VoiceMode>('personal');
+  const [status, setStatus] = useState<string>('idle');
+  const [level, setLevel] = useState(0);
+  const [text, setText] = useState('');
+  const session = useRef<VoiceSession | null>(null);
+  const logRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => localStorage.setItem('speculos.name', name), [name]);
+  useEffect(() => () => session.current?.stop(), []);
+  useEffect(() => {
+    logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: 'smooth' });
+  }, [transcript.length]);
+
+  const toggle = async () => {
+    if (session.current) {
+      session.current.stop();
+      session.current = null;
+      setStatus('idle');
+      setLevel(0);
+      return;
+    }
+    if (!settings) return;
+    try {
+      session.current = await startVoice(settings.voiceUrl, name || 'Guest', mode, {
+        onLevel: setLevel,
+        onStatus: (s, d) => setStatus(d ? `${s}: ${d}` : s),
+      });
+    } catch (e) {
+      setStatus(`error: ${e instanceof Error ? e.message : e}`);
+    }
+  };
+
+  const send = () => {
+    if (!text.trim()) return;
+    api.say(text, name || 'Keyboard').catch(report);
+    setText('');
+  };
+
+  const pending = suggestions.filter((s) => s.status === 'pending' || s.status === 'failed');
+  const recent = suggestions.filter((s) => s.status === 'applied' || s.status === 'rejected').slice(-4).reverse();
+  const live = session.current && status === 'live';
+
+  return (
+    <div className="voice">
+      <div className="voice-join">
+        <input placeholder="Your name" value={name} onChange={(e) => setName(e.target.value)} disabled={!!session.current} />
+        <select value={mode} onChange={(e) => setMode(e.target.value as VoiceMode)} disabled={!!session.current} title="Personal: this microphone is you. Room: one microphone, many voices, speakers are told apart automatically.">
+          <option value="personal">My microphone</option>
+          <option value="room">Room microphone</option>
+        </select>
+        <button className={`btn mic${live ? ' live' : ''}`} onClick={toggle}>
+          <span className="meter" style={{ transform: `scaleY(${Math.min(1, level * 8)})` }} />
+          {session.current ? 'Leave' : 'Join'}
+        </button>
+      </div>
+      <div className="voice-status muted small">{status === 'idle' ? 'Voice is processed locally by the speculos voice service.' : status}</div>
+
+      {settings && (
+        <div className="voice-settings">
+          <label>
+            Interpreter
+            <select value={settings.interpreter} onChange={(e) => api.settings({ ...settings, interpreter: e.target.value as Settings['interpreter'] }).catch(report)}>
+              <option value="off">off (agent reads transcript)</option>
+              <option value="rules">rules (deterministic)</option>
+              <option value="llm">local LLM</option>
+              <option value="hybrid">rules + local LLM</option>
+            </select>
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={settings.autoApply} onChange={(e) => api.settings({ ...settings, autoApply: e.target.checked }).catch(report)} />
+            Auto-apply
+          </label>
+        </div>
+      )}
+
+      {pending.length > 0 && <div className="section-title">Suggestions</div>}
+      <div className="suggestions">
+        {pending.map((s) => (
+          <div key={s.id} className={`suggestion ${s.status}`}>
+            <div className="sg-head">
+              <span className="speaker" style={{ color: speakerColor(s.speaker) }}>{s.speaker}</span>
+              <span className="sg-src">{s.source}</span>
+            </div>
+            <div className="sg-quote">“{s.text}”</div>
+            {s.summary.map((l, i) => (
+              <div key={i} className="sg-op">{l}</div>
+            ))}
+            {s.error && <div className="sg-error">{s.error}</div>}
+            <div className="sg-actions">
+              <button className="btn small primary" onClick={() => api.decide(s.id, true).catch(report)}>Apply</button>
+              <button className="btn small" onClick={() => api.decide(s.id, false).catch(report)}>Dismiss</button>
+            </div>
+          </div>
+        ))}
+        {recent.map((s) => (
+          <div key={s.id} className={`suggestion done ${s.status}`}>
+            <span className="sg-done">{s.status === 'applied' ? '✓' : '–'}</span> {s.summary.join(' · ')}
+          </div>
+        ))}
+      </div>
+
+      <div className="section-title">Transcript</div>
+      <div className="transcript" ref={logRef}>
+        {transcript.length === 0 && <div className="empty-hint">Join with a microphone, or type below. Try “add a queue called order events in speculos”.</div>}
+        {transcript.map((s) => (
+          <div key={s.id} className="seg">
+            <span className="speaker" style={{ color: speakerColor(s.speaker) }}>{s.speaker}</span>
+            <span>{s.text}</span>
+          </div>
+        ))}
+      </div>
+      <div className="say">
+        <input placeholder="Say something (typed)…" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()} />
+        <button className="btn" onClick={send}>Send</button>
+      </div>
+    </div>
+  );
+}

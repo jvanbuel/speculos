@@ -1,0 +1,9 @@
+/target
+node_modules/
+/web/dist
+.speculos/
+__pycache__/
+*.egg-info/
+/voice/.venv
+/voice/models
+.DS_Store

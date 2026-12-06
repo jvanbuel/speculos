@@ -1,0 +1,457 @@
+# Speculos architecture model. Edit by hand, with `speculos` commands, by voice or through an agent.
+name: Speculos
+description: Speculos builds a shared understanding of software architecture. A typed, C4-based model is the single source of truth; people change it by talking, agents change it through a skill, and everyone sees the same live diagrams.
+elements:
+- id: architect
+  kind: person
+  name: Architect
+  description: Facilitates design sessions and curates the model
+- id: participant
+  kind: person
+  name: Meeting participant
+  description: Discusses the architecture out loud, from a laptop or around a room microphone
+- id: developer
+  kind: person
+  name: Developer
+  description: Works in the codebase with a coding agent and reads the diagrams
+- id: speculos
+  kind: system
+  name: Speculos
+  team: Speculos
+  description: Keeps a typed architecture model and turns speech, agent edits and clicks into consistent, live C4 views
+  children:
+  - id: cli
+    kind: container
+    name: speculos CLI
+    type: cli
+    technology: Rust, clap
+    description: 'Commands for people and agents: show, add, relate, apply, say, lint, export'
+  - id: server
+    kind: container
+    name: speculos server
+    type: service
+    technology: Rust, axum, tokio
+    description: 'Owns the live session: applies operations, keeps undo history, watches the model file, interprets the transcript and pushes updates to every client'
+    children:
+    - id: server-api
+      kind: component
+      name: HTTP API
+      type: controller
+      technology: axum
+      description: Model, ops, views, export, transcript, suggestions and settings endpoints
+    - id: server-hub
+      kind: component
+      name: Live hub
+      type: controller
+      technology: axum WebSocket, tokio broadcast
+      description: Pushes model, transcript, suggestion and navigation events to every client
+    - id: server-session
+      kind: component
+      name: Session
+      type: store
+      technology: Rust
+      description: Current model, undo/redo, transcript, suggestion queue and settings
+    - id: server-watch
+      kind: component
+      name: File watcher
+      type: adapter
+      technology: notify
+      description: Reloads the model when an agent or editor changes the file
+    - id: server-llm
+      kind: component
+      name: LLM interpreter
+      type: adapter
+      technology: reqwest
+      description: Batches the conversation, asks a local model for operations and validates them
+  - id: core
+    kind: container
+    name: speculos-core
+    type: library
+    technology: Rust
+    description: 'Deterministic heart: metamodel, operations, name resolution, views with roll-up, lint, exports and the rule-based voice interpreter'
+    children:
+    - id: core-model
+      kind: component
+      name: Metamodel
+      type: module
+      technology: Rust
+      description: Kinds, archetypes, status, interaction styles, flows
+    - id: core-format
+      kind: component
+      name: File format
+      type: module
+      technology: Rust, serde_yaml
+      description: Nested YAML on disk, flat model in memory, stable output
+    - id: core-ops
+      kind: component
+      name: Operations
+      type: module
+      technology: Rust
+      description: Atomic batches of add/update/remove/relate/move/flow with nesting rules
+    - id: core-resolve
+      kind: component
+      name: Name resolver
+      type: module
+      technology: Rust, strsim
+      description: Maps spoken or typed names to element ids
+    - id: core-view
+      kind: component
+      name: View engine
+      type: module
+      technology: Rust
+      description: Landscape, context, container and component views as queries, with relationship roll-up and as-is/to-be lenses
+    - id: core-lint
+      kind: component
+      name: Linter
+      type: module
+      technology: Rust
+      description: Orphans, missing labels and technology, unknown types, status mismatches, unmodelled flow steps
+    - id: core-interpret
+      kind: component
+      name: Rule interpreter
+      type: module
+      technology: Rust
+      description: Deterministic grammar that turns utterances into operations or navigation
+    - id: core-export
+      kind: component
+      name: Exporters
+      type: module
+      technology: Rust
+      description: Outline for agents, Mermaid C4 and Structurizr DSL
+  - id: web
+    kind: container
+    name: Web app
+    type: webapp
+    technology: React, TypeScript, ELK
+    description: Lays out and renders views, lets people inspect and edit, captures microphones and shows live captions and suggestions
+    children:
+    - id: web-canvas
+      kind: component
+      name: Canvas
+      type: ui
+      technology: React, SVG
+      description: Archetype shapes, boundaries, orthogonal edges, pan and zoom, flow playback
+    - id: web-layout
+      kind: component
+      name: Layout
+      type: module
+      technology: elkjs
+      description: Deterministic layered layout with nested boundaries
+    - id: web-inspector
+      kind: component
+      name: Inspector
+      type: ui
+      technology: React
+      description: Edit an element, browse the outline, see lint issues
+    - id: web-voice
+      kind: component
+      name: Voice panel
+      type: ui
+      technology: React, AudioWorklet
+      description: Joins a session with a microphone, shows captions and the suggestion queue
+  - id: voice
+    kind: container
+    name: Voice service
+    type: service
+    technology: Python, sherpa-onnx
+    description: 'Local speech pipeline: voice activity detection, transcription and speaker identification for many concurrent audio sources'
+    children:
+    - id: voice-ws
+      kind: component
+      name: Audio endpoint
+      type: controller
+      technology: websockets
+      description: One connection per audio source; personal or room mode
+    - id: voice-vad
+      kind: component
+      name: Voice activity detector
+      type: module
+      technology: Silero VAD
+      description: Cuts each audio stream into utterances
+    - id: voice-asr
+      kind: component
+      name: Speech recognizer
+      type: worker
+      technology: Moonshine / Whisper / Parakeet via sherpa-onnx
+      description: Transcribes utterances on a thread pool so sources are processed in parallel
+    - id: voice-speakers
+      kind: component
+      name: Speaker registry
+      type: module
+      technology: speaker embeddings, numpy
+      description: Online clustering of voice embeddings into named or numbered speakers
+    - id: voice-forward
+      kind: component
+      name: Transcript forwarder
+      type: adapter
+      technology: HTTP
+      description: Posts attributed segments to the speculos server
+  - id: model-file
+    kind: container
+    name: Model file
+    type: file
+    technology: YAML
+    description: 'speculos.yaml: the architecture model, nested, reviewable in pull requests'
+  - id: transcript
+    kind: container
+    name: Transcript log
+    type: file
+    technology: JSON Lines
+    description: '.speculos/transcript.jsonl: everything that was said, by whom'
+  - id: skill
+    kind: container
+    name: Agent skill
+    type: file
+    technology: Markdown (SKILL.md)
+    description: Teaches agents the metamodel and the CLI workflow
+- id: agent
+  kind: system
+  name: Coding agent
+  external: true
+  description: Claude Code or another agent that follows the speculos skill
+- id: ollama
+  kind: system
+  name: Ollama
+  external: true
+  description: Optional local LLM runtime used to interpret free-form discussion
+- id: git
+  kind: system
+  name: Git repository
+  external: true
+  description: Versions speculos.yaml next to the code it describes
+relationships:
+- from: architect
+  to: web-canvas
+  label: Facilitates sessions and curates the model
+  technology: HTTPS
+- from: participant
+  to: web-voice
+  label: Speaks and reviews suggestions
+  technology: Browser microphone
+- from: developer
+  to: agent
+  label: Asks to document or change the architecture
+- from: developer
+  to: web-canvas
+  label: Reads diagrams
+  technology: HTTPS
+- from: agent
+  to: skill
+  label: Follows
+- from: agent
+  to: cli
+  label: Reads and edits the model
+  technology: shell
+- from: git
+  to: model-file
+  label: Versions
+  interaction: data
+- from: cli
+  to: core-ops
+  label: Builds and applies operations
+  technology: Rust crate
+- from: cli
+  to: core-export
+  label: Prints outlines and exports
+  technology: Rust crate
+- from: cli
+  to: server-api
+  label: Sends operations when a server runs
+  technology: JSON/HTTP
+- from: cli
+  to: model-file
+  label: Edits directly when offline
+  technology: YAML
+- from: web-voice
+  to: voice-ws
+  label: Streams 16 kHz audio
+  technology: WebSocket
+- from: web-canvas
+  to: server-api
+  label: Fetches views, applies edits
+  technology: JSON/HTTP
+- from: server-hub
+  to: web-canvas
+  label: Pushes model and navigation events
+  technology: WebSocket
+  interaction: async
+- from: server-hub
+  to: web-voice
+  label: Pushes captions and suggestions
+  technology: WebSocket
+  interaction: async
+- from: web-canvas
+  to: web-layout
+  label: Lays out views
+- from: server-api
+  to: server-session
+  label: Reads and changes
+- from: server-session
+  to: server-hub
+  label: Broadcasts changes
+  interaction: async
+- from: server-session
+  to: core-ops
+  label: Applies operation batches
+- from: server-session
+  to: core-interpret
+  label: Interprets new transcript segments
+- from: server-api
+  to: core-view
+  label: Computes views
+- from: server-session
+  to: model-file
+  label: Saves atomically
+  technology: YAML
+- from: server-session
+  to: transcript
+  label: Appends segments
+  technology: JSONL
+- from: server-watch
+  to: model-file
+  label: Watches for external edits
+  technology: inotify / FSEvents
+- from: server-watch
+  to: server-session
+  label: Reloads the model
+- from: server-session
+  to: server-llm
+  label: Queues free-form conversation
+  interaction: async
+- from: server-llm
+  to: ollama
+  label: Asks for operations
+  technology: HTTP, JSON mode
+- from: server-llm
+  to: core-ops
+  label: Validates proposed operations
+- from: core-ops
+  to: core-resolve
+  label: Resolves references
+- from: core-ops
+  to: core-model
+  label: Changes
+- from: core-format
+  to: core-model
+  label: Serializes
+- from: core-view
+  to: core-model
+  label: Queries
+- from: core-lint
+  to: core-model
+  label: Checks
+- from: core-export
+  to: core-view
+  label: Renders views
+- from: server-api
+  to: core-lint
+  label: Reports issues
+- from: server-api
+  to: core-format
+  label: Reads and writes YAML
+- from: voice-ws
+  to: voice-vad
+  label: Feeds audio frames
+- from: voice-vad
+  to: voice-asr
+  label: Hands over utterances
+  interaction: async
+- from: voice-asr
+  to: voice-forward
+  label: Emits text
+- from: voice-forward
+  to: server-api
+  label: Posts attributed segments
+  technology: JSON/HTTP
+  interaction: async
+- from: voice-asr
+  to: voice-speakers
+  label: Identifies who spoke
+- from: core-interpret
+  to: core-resolve
+  label: Matches spoken names
+- from: web-inspector
+  to: server-api
+  label: Applies edits
+  technology: JSON/HTTP
+- from: web-voice
+  to: web-inspector
+  label: Shows suggestions next to the model
+flows:
+- id: voice-to-diagram
+  name: Voice to diagram
+  description: Someone says 'the web app calls the order service over HTTPS' and everyone sees the new arrow
+  steps:
+  - from: participant
+    to: web-voice
+    label: Speaks
+  - from: web-voice
+    to: voice-ws
+    label: Streams audio
+  - from: voice-ws
+    to: voice-vad
+    label: Detects an utterance
+  - from: voice-vad
+    to: voice-asr
+    label: Transcribes it
+  - from: voice-asr
+    to: voice-speakers
+    label: Identifies the speaker
+  - from: voice-asr
+    to: voice-forward
+    label: Emits the segment
+  - from: voice-forward
+    to: server-api
+    label: Posts the segment
+  - from: server-api
+    to: server-session
+    label: Records the transcript
+  - from: server-session
+    to: core-interpret
+    label: Interprets the utterance
+  - from: server-session
+    to: server-hub
+    label: Broadcasts a suggestion
+  - from: server-hub
+    to: web-voice
+    label: Shows it for review
+  - from: web-voice
+    to: web-inspector
+    label: Accepted
+  - from: web-inspector
+    to: server-api
+    label: Applies the operations
+  - from: server-hub
+    to: web-canvas
+    label: Pushes the new model
+- id: agent-documents-a-codebase
+  name: Agent documents a codebase
+  description: A developer asks their coding agent to model the repository
+  steps:
+  - from: developer
+    to: agent
+    label: Asks to document the architecture
+  - from: agent
+    to: skill
+    label: Reads the workflow
+  - from: agent
+    to: cli
+    label: speculos show
+  - from: cli
+    to: core-export
+    label: Prints the outline
+  - from: agent
+    to: cli
+    label: speculos apply (ops)
+  - from: cli
+    to: server-api
+    label: Sends operations
+  - from: server-api
+    to: server-session
+    label: Applies atomically
+  - from: server-session
+    to: model-file
+    label: Saves YAML
+  - from: server-hub
+    to: web-canvas
+    label: Updates every open browser
