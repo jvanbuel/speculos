@@ -60,6 +60,7 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
         .route("/views", get(get_views))
         .route("/lint", get(get_lint))
         .route("/export", get(get_export))
+        .route("/import", post(post_import))
         .route("/interpret", post(post_interpret))
         .route("/transcript", get(get_transcript).post(post_transcript))
         .route("/suggestions", get(get_suggestions))
@@ -227,6 +228,25 @@ async fn post_ops(State(s): State<Shared>, Json(body): Json<OpsBody>) -> Respons
     }
 }
 
+#[derive(Deserialize)]
+struct ImportQuery {
+    #[serde(default)]
+    context: Option<String>,
+}
+
+/// POST a Turtle document: its classes become terms (through ordinary ops).
+async fn post_import(State(s): State<Shared>, Query(q): Query<ImportQuery>, body: String) -> Response {
+    let mut s = s.lock().await;
+    let ops = match speculos_core::owl::import(&s.model, &body, q.context.as_deref().filter(|c| !c.is_empty())) {
+        Ok(o) => o,
+        Err(e) => return bad(StatusCode::BAD_REQUEST, json!({"error": e})),
+    };
+    match s.apply(&ops, "import") {
+        Ok(r) => Json(json!(r)).into_response(),
+        Err(e) => bad(StatusCode::UNPROCESSABLE_ENTITY, json!(e)),
+    }
+}
+
 async fn undo(State(s): State<Shared>) -> Response {
     match s.lock().await.undo() {
         Ok(done) => Json(json!({"done": done})).into_response(),
@@ -249,6 +269,9 @@ struct ViewQuery {
     lens: Option<String>,
     #[serde(default)]
     flow: Option<String>,
+    /// `context`: group nodes by bounded context
+    #[serde(default)]
+    group: Option<String>,
 }
 
 async fn get_view(State(s): State<Shared>, Query(q): Query<ViewQuery>) -> Response {
@@ -262,7 +285,12 @@ async fn get_view(State(s): State<Shared>, Query(q): Query<ViewQuery>) -> Respon
         Err(e) => return bad(StatusCode::BAD_REQUEST, json!({"error": e})),
     };
     match view::compute(&s.model, &kind, lens, q.flow.as_deref().filter(|f| !f.is_empty())) {
-        Ok(v) => Json(json!(v)).into_response(),
+        Ok(mut v) => {
+            if q.group.as_deref() == Some("context") && !matches!(kind, ViewKind::ContextMap | ViewKind::Domain(_)) {
+                view::group_by_context(&s.model, &mut v);
+            }
+            Json(json!(v)).into_response()
+        }
         Err(e) => bad(StatusCode::NOT_FOUND, json!({"error": e.to_string()})),
     }
 }
@@ -293,7 +321,19 @@ async fn get_export(State(s): State<Shared>, Query(q): Query<ExportQuery>) -> Re
         "yaml" => format::to_yaml(&s.model),
         "json" => serde_json::to_string_pretty(&s.model).unwrap(),
         "outline" => export::outline(&s.model),
+        "glossary" => export::glossary(&s.model, None),
         "structurizr" => export::structurizr(&s.model),
+        "owl" | "ttl" | "turtle" => {
+            let name = speculos_core::model::slugify(&s.model.name);
+            return (
+                [
+                    (header::CONTENT_TYPE, "text/turtle; charset=utf-8".to_string()),
+                    (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}.ttl\"")),
+                ],
+                speculos_core::owl::export(&s.model),
+            )
+                .into_response();
+        }
         "mermaid" => {
             let kind = match ViewKind::parse(q.view.as_deref().unwrap_or("landscape")) {
                 Ok(k) => k,

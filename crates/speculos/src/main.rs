@@ -15,7 +15,9 @@ use serde_json::{json, Value};
 use speculos_core::interpret::{self, Command as VoiceCommand};
 use speculos_core::lint::Severity;
 use speculos_core::ops::{ElementPatch, Op};
-use speculos_core::{export, format, lint, ops, view, FlowStep, Interaction, Kind, Lens, Model, Status, ViewKind};
+use speculos_core::{
+    export, format, lint, ops, view, ContextPattern, FlowStep, Interaction, Kind, Lens, Model, Status, SubdomainType, TermKind, ViewKind,
+};
 use std::io::Read;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -127,6 +129,9 @@ enum Cmd {
         id: Option<String>,
         #[arg(long = "tag")]
         tags: Vec<String>,
+        /// Bounded context the element belongs to
+        #[arg(long)]
+        context: Option<String>,
     },
     /// Relate two elements
     Relate {
@@ -158,6 +163,9 @@ enum Cmd {
         status: Option<String>,
         #[arg(long)]
         external: Option<bool>,
+        /// Bounded context ("" clears)
+        #[arg(long)]
+        context: Option<String>,
     },
     /// Remove an element (with its children and relationships)
     Remove { target: String },
@@ -176,6 +184,91 @@ enum Cmd {
         steps: Vec<String>,
         #[arg(long, short = 'd')]
         desc: Option<String>,
+    },
+    /// Add or update a bounded context
+    Context {
+        name: String,
+        /// core, supporting or generic
+        #[arg(long = "type", short = 't')]
+        subdomain: Option<String>,
+        #[arg(long, short = 'd')]
+        desc: Option<String>,
+        #[arg(long)]
+        team: Option<String>,
+        #[arg(long)]
+        id: Option<String>,
+        /// IRI namespace of the context's ontology
+        #[arg(long)]
+        namespace: Option<String>,
+        /// Remove the context, its terms and its context-map relations
+        #[arg(long)]
+        remove: bool,
+    },
+    /// Relate two bounded contexts on the context map
+    Map {
+        upstream: String,
+        downstream: String,
+        /// Patterns: partnership, shared-kernel, customer-supplier, conformist,
+        /// anticorruption-layer, open-host-service, published-language, separate-ways
+        #[arg(long = "pattern", short = 'p')]
+        patterns: Vec<String>,
+        #[arg(long, short = 'd')]
+        desc: Option<String>,
+        #[arg(long)]
+        remove: bool,
+    },
+    /// Define a term of the ubiquitous language (or update it)
+    Define {
+        name: String,
+        /// The definition
+        definition: Option<String>,
+        #[arg(long, short = 'c')]
+        context: Option<String>,
+        /// concept, entity, value-object, aggregate, domain-event, command, policy, service, read-model, role
+        #[arg(long, short = 'k')]
+        kind: Option<String>,
+        #[arg(long = "alias", short = 'a')]
+        aliases: Vec<String>,
+        /// A word not to use for this concept
+        #[arg(long = "avoid")]
+        avoid: Vec<String>,
+        #[arg(long)]
+        aggregate: Option<String>,
+        #[arg(long = "is-a")]
+        is_a: Option<String>,
+        /// Corresponding term in another context
+        #[arg(long = "maps-to")]
+        maps_to: Vec<String>,
+        /// Element implementing the concept
+        #[arg(long = "implemented-by")]
+        implemented_by: Vec<String>,
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        remove: bool,
+    },
+    /// Associate two terms: speculos relate-terms order contains "order line" --card "1..*"
+    RelateTerms {
+        from: String,
+        verb: String,
+        to: String,
+        #[arg(long = "card")]
+        cardinality: Option<String>,
+        #[arg(long)]
+        remove: bool,
+    },
+    /// Print the ubiquitous language, per bounded context
+    Glossary { context: Option<String> },
+    /// Import a domain ontology (Turtle/OWL) as terms of a bounded context
+    Import {
+        /// owl (Turtle)
+        format: String,
+        file: PathBuf,
+        /// Bounded context for terms whose ontology doesn't name one
+        #[arg(long, short = 'c')]
+        context: Option<String>,
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Interpret a sentence as a voice command would (dry run unless --apply)
     Say {
@@ -208,7 +301,7 @@ enum Cmd {
     Undo,
     /// Redo (running server)
     Redo,
-    /// Export: yaml, json, outline, mermaid, structurizr
+    /// Export: yaml, json, outline, glossary, owl (Turtle), mermaid, structurizr
     Export {
         format: String,
         #[arg(long, default_value = "landscape")]
@@ -481,6 +574,7 @@ async fn run() -> Result<()> {
             external,
             id,
             tags,
+            context,
         } => {
             let kind: Kind = kind.parse().map_err(|e: String| anyhow!(e))?;
             let op = Op::Add {
@@ -495,6 +589,7 @@ async fn run() -> Result<()> {
                 status: parse_opt::<Status>(status)?,
                 external,
                 tags,
+                context,
             };
             ctx.mutate(vec![op], "cli").await?;
         }
@@ -526,6 +621,7 @@ async fn run() -> Result<()> {
             team,
             status,
             external,
+            context,
         } => {
             let set = ElementPatch {
                 name,
@@ -536,6 +632,7 @@ async fn run() -> Result<()> {
                 status: parse_opt::<Status>(status)?,
                 external,
                 tags: None,
+                context,
             };
             ctx.mutate(vec![Op::Update { target, set }], "cli").await?;
         }
@@ -646,6 +743,139 @@ async fn run() -> Result<()> {
                 }
             );
         }
+        Cmd::Context {
+            name,
+            subdomain,
+            desc,
+            team,
+            id,
+            namespace,
+            remove,
+        } => {
+            let op = if remove {
+                Op::RemoveContext { target: name }
+            } else {
+                Op::Context {
+                    id,
+                    name,
+                    subdomain: parse_opt::<SubdomainType>(subdomain)?,
+                    description: desc,
+                    team,
+                    namespace,
+                }
+            };
+            ctx.mutate(vec![op], "cli").await?;
+        }
+        Cmd::Map {
+            upstream,
+            downstream,
+            patterns,
+            desc,
+            remove,
+        } => {
+            let op = if remove {
+                Op::UnmapContexts { upstream, downstream }
+            } else {
+                Op::MapContexts {
+                    upstream,
+                    downstream,
+                    patterns: patterns
+                        .iter()
+                        .flat_map(|p| p.split(','))
+                        .map(|p| p.parse::<ContextPattern>().map_err(|e| anyhow!(e)))
+                        .collect::<Result<_>>()?,
+                    description: desc,
+                }
+            };
+            ctx.mutate(vec![op], "cli").await?;
+        }
+        Cmd::Define {
+            name,
+            definition,
+            context,
+            kind,
+            aliases,
+            avoid,
+            aggregate,
+            is_a,
+            maps_to,
+            implemented_by,
+            id,
+            remove,
+        } => {
+            let op = if remove {
+                Op::Undefine {
+                    target: match context {
+                        Some(c) => format!("{c}.{name}"),
+                        None => name,
+                    },
+                }
+            } else {
+                Op::Define {
+                    id,
+                    name,
+                    context,
+                    kind: parse_opt::<TermKind>(kind)?,
+                    definition,
+                    aliases,
+                    avoid,
+                    aggregate,
+                    is_a,
+                    maps_to,
+                    implemented_by,
+                }
+            };
+            ctx.mutate(vec![op], "cli").await?;
+        }
+        Cmd::RelateTerms {
+            from,
+            verb,
+            to,
+            cardinality,
+            remove,
+        } => {
+            let op = if remove {
+                Op::UnrelateTerms {
+                    from,
+                    to,
+                    verb: Some(verb),
+                }
+            } else {
+                Op::RelateTerms {
+                    from,
+                    verb,
+                    to,
+                    cardinality,
+                }
+            };
+            ctx.mutate(vec![op], "cli").await?;
+        }
+        Cmd::Glossary { context } => {
+            let m = workspace::load(&ctx.file)?;
+            let c = match context {
+                Some(c) => Some(speculos_core::resolve::resolve_context(&m, &c)?),
+                None => None,
+            };
+            print!("{}", export::glossary(&m, c.as_deref()));
+        }
+        Cmd::Import {
+            format: f,
+            file,
+            context,
+            dry_run,
+        } => {
+            if f != "owl" && f != "ttl" && f != "turtle" {
+                bail!("unknown import format `{f}` (owl)");
+            }
+            let src = std::fs::read_to_string(&file).with_context(|| format!("cannot read {}", file.display()))?;
+            let m = workspace::load(&ctx.file)?;
+            let ops = speculos_core::owl::import(&m, &src, context.as_deref()).map_err(|e| anyhow!(e))?;
+            if dry_run {
+                println!("{}", serde_json::to_string_pretty(&ops)?);
+            } else {
+                ctx.mutate(ops, "import").await?;
+            }
+        }
         Cmd::Export {
             format: f,
             view: v,
@@ -656,12 +886,14 @@ async fn run() -> Result<()> {
                 "yaml" => format::to_yaml(&m),
                 "json" => serde_json::to_string_pretty(&m)?,
                 "outline" => export::outline(&m),
+                "glossary" => export::glossary(&m, None),
+                "owl" | "ttl" | "turtle" => speculos_core::owl::export(&m),
                 "structurizr" | "dsl" => export::structurizr(&m),
                 "mermaid" => {
                     let kind = ViewKind::parse(&v).map_err(|e| anyhow!(e))?;
                     export::mermaid(&view::compute(&m, &kind, Lens::All, None)?)
                 }
-                other => bail!("unknown format `{other}` (yaml, json, outline, mermaid, structurizr)"),
+                other => bail!("unknown format `{other}` (yaml, json, outline, glossary, owl, mermaid, structurizr)"),
             };
             match output {
                 Some(p) => {

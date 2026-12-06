@@ -20,7 +20,10 @@
 //! Relationship ids are optional on disk; missing ids are derived
 //! deterministically from the endpoints.
 
-use crate::model::{Element, Flow, Interaction, Kind, Model, Relationship, Status};
+use crate::model::{
+    slugify, BoundedContext, ContextRelation, Element, Flow, Interaction, Kind, Model, Relationship, Status, SubdomainType, Term, TermKind,
+    TermRelation,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -56,9 +59,106 @@ struct FileElement {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    context: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     description: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     children: Vec<FileElement>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FileTerm {
+    /// Omitted when it is the slug of the name; local to the context otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    name: String,
+    #[serde(default, skip_serializing_if = "TermKind::is_default")]
+    kind: TermKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    definition: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    aliases: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    avoid: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    aggregate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    is_a: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    relations: Vec<TermRelation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    maps_to: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    implemented_by: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct FileContext {
+    id: String,
+    name: String,
+    #[serde(rename = "type", default, skip_serializing_if = "SubdomainType::is_default")]
+    subdomain: SubdomainType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    team: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    namespace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    terms: Vec<FileTerm>,
+}
+
+/// Term id: `<context>.<local>` inside a context, `<local>` otherwise.
+pub fn term_id(context: Option<&str>, local: &str) -> String {
+    match context {
+        Some(c) => format!("{c}.{local}"),
+        None => local.to_string(),
+    }
+}
+
+fn term_from_file(ft: FileTerm, context: Option<&str>) -> Term {
+    let local = ft.id.clone().unwrap_or_else(|| slugify(&ft.name));
+    let id = if local.contains('.') { local } else { term_id(context, &local) };
+    Term {
+        id,
+        name: ft.name,
+        context: context.map(String::from),
+        kind: ft.kind,
+        definition: ft.definition,
+        aliases: ft.aliases,
+        avoid: ft.avoid,
+        aggregate: ft.aggregate,
+        is_a: ft.is_a,
+        relations: ft.relations,
+        maps_to: ft.maps_to,
+        implemented_by: ft.implemented_by,
+    }
+}
+
+fn term_to_file(t: &Term) -> FileTerm {
+    let derived = term_id(t.context.as_deref(), &slugify(&t.name));
+    let local = match &t.context {
+        Some(c) => {
+            t.id.strip_prefix(&format!("{c}."))
+                .map(String::from)
+                .unwrap_or_else(|| t.id.clone())
+        }
+        None => t.id.clone(),
+    };
+    FileTerm {
+        id: (t.id != derived).then_some(local),
+        name: t.name.clone(),
+        kind: t.kind,
+        definition: t.definition.clone(),
+        aliases: t.aliases.clone(),
+        avoid: t.avoid.clone(),
+        aggregate: t.aggregate.clone(),
+        is_a: t.is_a.clone(),
+        relations: t.relations.clone(),
+        maps_to: t.maps_to.clone(),
+        implemented_by: t.implemented_by.clone(),
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -90,6 +190,15 @@ struct FileModel {
     relationships: Vec<FileRelationship>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     flows: Vec<Flow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    namespace: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    contexts: Vec<FileContext>,
+    #[serde(rename = "contextMap", default, skip_serializing_if = "Vec::is_empty")]
+    context_map: Vec<ContextRelation>,
+    /// Terms that belong to no bounded context.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    terms: Vec<FileTerm>,
 }
 
 /// Deterministic relationship id: `from->to`, suffixed on collision.
@@ -115,6 +224,7 @@ fn flatten(out: &mut Vec<Element>, fe: FileElement, parent: Option<String>) {
         external: fe.external,
         tags: fe.tags,
         parent,
+        context: fe.context,
     });
     for c in fe.children {
         flatten(out, c, Some(id.clone()));
@@ -136,6 +246,7 @@ fn nest(model: &Model, parent: Option<&str>) -> Vec<FileElement> {
             status: e.status,
             external: e.external,
             tags: e.tags.clone(),
+            context: e.context.clone(),
             description: e.description.clone(),
             children: nest(model, Some(&e.id)),
         })
@@ -175,12 +286,34 @@ fn from_file(fm: FileModel) -> Result<Model, FormatError> {
             tags: r.tags,
         });
     }
+    let mut contexts = vec![];
+    let mut terms = vec![];
+    for fc in fm.contexts {
+        for ft in fc.terms {
+            terms.push(term_from_file(ft, Some(&fc.id)));
+        }
+        contexts.push(BoundedContext {
+            id: fc.id,
+            name: fc.name,
+            subdomain: fc.subdomain,
+            description: fc.description,
+            team: fc.team,
+            namespace: fc.namespace,
+        });
+    }
+    for ft in fm.terms {
+        terms.push(term_from_file(ft, None));
+    }
     let model = Model {
         name: fm.name,
         description: fm.description,
         elements,
         relationships,
         flows: fm.flows,
+        namespace: fm.namespace,
+        contexts,
+        context_map: fm.context_map,
+        terms,
     };
     crate::ops::check_structure(&model).map_err(FormatError::Invalid)?;
     Ok(model)
@@ -210,6 +343,27 @@ fn to_file(model: &Model) -> FileModel {
             })
             .collect(),
         flows: model.flows.clone(),
+        namespace: model.namespace.clone(),
+        contexts: model
+            .contexts
+            .iter()
+            .map(|c| FileContext {
+                id: c.id.clone(),
+                name: c.name.clone(),
+                subdomain: c.subdomain,
+                team: c.team.clone(),
+                namespace: c.namespace.clone(),
+                description: c.description.clone(),
+                terms: model
+                    .terms
+                    .iter()
+                    .filter(|t| t.context.as_deref() == Some(c.id.as_str()))
+                    .map(term_to_file)
+                    .collect(),
+            })
+            .collect(),
+        context_map: model.context_map.clone(),
+        terms: model.terms.iter().filter(|t| t.context.is_none()).map(term_to_file).collect(),
     }
 }
 
@@ -280,6 +434,57 @@ relationships:
         assert_eq!(m, again);
         // Output is stable.
         assert_eq!(out, to_yaml(&again));
+    }
+
+    #[test]
+    fn domain_roundtrip() {
+        let src = r#"
+name: Shop
+elements:
+  - id: shop
+    kind: system
+    name: Shop
+    context: sales
+contexts:
+  - id: sales
+    name: Sales
+    type: core
+    terms:
+      - name: Order
+        kind: aggregate
+        definition: A customer's request to buy products.
+        aliases: [purchase]
+        avoid: [basket]
+        relations:
+          - verb: contains
+            to: sales.order-line
+            cardinality: 1..*
+      - name: Order Line
+        kind: entity
+        aggregate: sales.order
+  - id: billing
+    name: Billing
+    terms:
+      - id: customer
+        name: Account Holder
+        mapsTo: [glossary-customer]
+contextMap:
+  - upstream: sales
+    downstream: billing
+    patterns: [open-host-service, conformist]
+terms:
+  - name: Glossary Customer
+    id: glossary-customer
+"#;
+        let m = parse_yaml(src).unwrap();
+        assert_eq!(m.terms.len(), 4);
+        assert_eq!(m.terms[0].id, "sales.order");
+        assert_eq!(m.terms[2].id, "billing.customer");
+        assert_eq!(m.element("shop").unwrap().context.as_deref(), Some("sales"));
+        let out = to_yaml(&m);
+        assert_eq!(parse_yaml(&out).unwrap(), m);
+        assert!(out.contains("id: customer"));
+        assert!(!out.contains("id: order\n"));
     }
 
     #[test]

@@ -8,9 +8,9 @@
 //! around them do not matter. Free-form discussion that matches no rule is
 //! left to an LLM interpreter or to an agent reading the transcript.
 
-use crate::model::{Interaction, Kind, Model, Status};
+use crate::model::{ContextPattern, Interaction, Kind, Model, Status, SubdomainType, TermKind};
 use crate::ops::{ElementPatch, Op};
-use crate::resolve::{normalize, resolve_scored};
+use crate::resolve::{normalize, resolve_context, resolve_scored, resolve_term};
 use crate::view::ViewKind;
 use serde::{Deserialize, Serialize};
 
@@ -540,6 +540,7 @@ pub fn interpret(model: &Model, utterance: &str, ctx: &Context) -> Vec<Interpret
             continue;
         }
         let cmd = undo(&words)
+            .or_else(|| language(model, &words, ctx))
             .or_else(|| navigate(model, &words))
             .or_else(|| rename(model, &words))
             .or_else(|| remove(model, &words))
@@ -984,6 +985,7 @@ fn add(model: &Model, w: &[String], ctx: &Context) -> Option<Command> {
         status,
         external: kwd.external,
         tags: vec![],
+        context: None,
     }])
 }
 
@@ -1165,6 +1167,843 @@ fn set_type(model: &Model, w: &[String]) -> Option<Command> {
             ..Default::default()
         },
     }])
+}
+
+// ---------------------------------------------------------------------------
+// The ubiquitous language: bounded contexts, the context map and terms.
+//
+//   "add a core bounded context called billing"     "billing is a generic subdomain"
+//   "billing is downstream of sales"                "billing conforms to sales"
+//   "billing uses an anticorruption layer for the payment provider"
+//   "the order service belongs to the sales context"
+//   "define order as a customer's request to buy"   "an invoice means ..."
+//   "an order is an aggregate"                       "an order line is part of the order aggregate"
+//   "a rush order is a kind of order"                "an order has one or more order lines"
+//   "an order is also called a purchase"             "don't say basket, say order"
+//   "order in sales is called sales order in billing" "show the context map"
+// ---------------------------------------------------------------------------
+
+#[derive(Default)]
+struct Def {
+    id: Option<String>,
+    name: String,
+    context: Option<String>,
+    kind: Option<TermKind>,
+    definition: Option<String>,
+    aliases: Vec<String>,
+    avoid: Vec<String>,
+    aggregate: Option<String>,
+    is_a: Option<String>,
+    maps_to: Vec<String>,
+}
+
+impl Def {
+    fn op(self) -> Op {
+        Op::Define {
+            id: self.id,
+            name: self.name,
+            context: self.context,
+            kind: self.kind,
+            definition: self.definition,
+            aliases: self.aliases,
+            avoid: self.avoid,
+            aggregate: self.aggregate,
+            is_a: self.is_a,
+            maps_to: self.maps_to,
+            implemented_by: vec![],
+        }
+    }
+}
+
+const TERM_KINDS: &[(&str, TermKind)] = &[
+    ("aggregate root", TermKind::Aggregate),
+    ("aggregate", TermKind::Aggregate),
+    ("entity", TermKind::Entity),
+    ("value object", TermKind::ValueObject),
+    ("domain event", TermKind::DomainEvent),
+    ("event", TermKind::DomainEvent),
+    ("command", TermKind::Command),
+    ("business rule", TermKind::Policy),
+    ("policy", TermKind::Policy),
+    ("read model", TermKind::ReadModel),
+    ("view model", TermKind::ReadModel),
+    ("projection", TermKind::ReadModel),
+    ("role", TermKind::Role),
+    ("actor", TermKind::Role),
+    ("domain service", TermKind::Service),
+    ("domain concept", TermKind::Concept),
+    ("concept", TermKind::Concept),
+    ("term", TermKind::Concept),
+];
+
+fn term_kind_at(w: &[String], pos: usize) -> Option<(TermKind, usize)> {
+    TERM_KINDS.iter().find(|(p, _)| at(w, pos, p)).map(|(p, k)| (*k, plen(p)))
+}
+
+fn singular(w: &str) -> String {
+    if let Some(s) = w.strip_suffix("ies") {
+        return format!("{s}y");
+    }
+    if w.ends_with("ss") || w.ends_with("us") || w.ends_with("is") || w.len() < 4 {
+        return w.to_string();
+    }
+    if let Some(s) = w
+        .strip_suffix("ches")
+        .or_else(|| w.strip_suffix("shes"))
+        .or_else(|| w.strip_suffix("xes"))
+    {
+        return format!("{s}{}", &w[s.len()..w.len() - 2]);
+    }
+    w.strip_suffix('s').unwrap_or(w).to_string()
+}
+
+fn clean_words(w: &[String]) -> Vec<String> {
+    let mut v: Vec<String> = strip_articles(w)
+        .iter()
+        .filter(|x| !["every", "each", "any"].contains(&x.as_str()))
+        .cloned()
+        .collect();
+    while v
+        .first()
+        .is_some_and(|x| ARTICLES.contains(&x.as_str()) || x == "every" || x == "each")
+    {
+        v.remove(0);
+    }
+    for x in v.iter_mut() {
+        if let Some(s) = x.strip_suffix("'s") {
+            *x = s.to_string();
+        }
+    }
+    v
+}
+
+/// A bounded context named by `w` ("the billing context", "billing").
+fn context_of(model: &Model, w: &[String]) -> Option<String> {
+    let mut v = clean_words(w);
+    for tail in ["bounded context", "context", "subdomain", "domain", "team"] {
+        let n = plen(tail);
+        if v.len() > n && at(&v, v.len() - n, tail) {
+            v.truncate(v.len() - n);
+            break;
+        }
+    }
+    if v.is_empty() {
+        return None;
+    }
+    resolve_context(model, &v.join(" ")).ok()
+}
+
+/// A term named by `w`, also trying the singular ("order lines").
+fn term_of(model: &Model, w: &[String], hint: Option<&str>) -> Option<String> {
+    let mut v = clean_words(w);
+    if v.last().is_some_and(|l| l == "term" || l == "concept") && v.len() > 1 {
+        v.pop();
+    }
+    if v.is_empty() {
+        return None;
+    }
+    if let Ok(id) = resolve_term(model, &v.join(" "), hint) {
+        return Some(id);
+    }
+    let last = v.len() - 1;
+    v[last] = singular(&v[last]);
+    resolve_term(model, &v.join(" "), hint).ok()
+}
+
+/// The context new terms go to: the language being looked at, or the only one.
+fn default_context(model: &Model, ctx: &Context) -> Option<String> {
+    match &ctx.view {
+        Some(ViewKind::Domain(c)) if model.context(c).is_some() => Some(c.clone()),
+        _ if model.contexts.len() == 1 => Some(model.contexts[0].id.clone()),
+        _ => None,
+    }
+}
+
+/// Split "… in the billing context" / "… in billing" off the end.
+fn split_context_suffix(model: &Model, w: &[String]) -> (Vec<String>, Option<String>) {
+    for i in (1..w.len()).rev() {
+        if w[i] == "in" || w[i] == "within" {
+            if let Some(c) = context_of(model, &w[i + 1..]) {
+                return (w[..i].to_vec(), Some(c));
+            }
+        }
+    }
+    (w.to_vec(), None)
+}
+
+/// Split "in billing, …" off the start.
+fn split_context_prefix(model: &Model, w: &[String]) -> (Vec<String>, Option<String>) {
+    if w.first().is_some_and(|x| x == "in" || x == "within") {
+        for k in (2..w.len().min(6)).rev() {
+            if let Some(c) = context_of(model, &w[1..k]) {
+                return (w[k..].to_vec(), Some(c));
+            }
+        }
+    }
+    (w.to_vec(), None)
+}
+
+/// An existing term (id, name) or a new one (name, context).
+fn term_target(model: &Model, w: &[String], context: Option<String>, ctx: &Context) -> Option<Def> {
+    let (w, explicit) = split_context_suffix(model, w);
+    let hint = explicit.clone().or_else(|| context.clone()).or_else(|| default_context(model, ctx));
+    let words = clean_words(&w);
+    if words.is_empty() || words.len() > 6 {
+        return None;
+    }
+    if let Some(id) = term_of(model, &words, hint.as_deref()) {
+        let t = model.term(&id)?;
+        if explicit.is_none() || t.context == explicit {
+            return Some(Def {
+                id: Some(id),
+                name: t.name.clone(),
+                ..Default::default()
+            });
+        }
+    }
+    Some(Def {
+        name: title_case(&words),
+        context: hint,
+        ..Default::default()
+    })
+}
+
+/// The id a `Def` will have once applied.
+fn def_id(d: &Def) -> String {
+    d.id.clone()
+        .unwrap_or_else(|| crate::domain::new_term_id(d.context.as_deref(), &d.name))
+}
+
+fn language(model: &Model, w: &[String], ctx: &Context) -> Option<Command> {
+    language_nav(model, w)
+        .or_else(|| new_context(model, w))
+        .or_else(|| subdomain(model, w))
+        .or_else(|| context_map(model, w))
+        .or_else(|| element_in_context(model, w))
+        .or_else(|| define(model, w, ctx))
+        .or_else(|| alias(model, w, ctx))
+        .or_else(|| avoid(model, w, ctx))
+        .or_else(|| translation(model, w))
+        .or_else(|| generalisation(model, w, ctx))
+        .or_else(|| aggregate_member(model, w, ctx))
+        .or_else(|| term_kind(model, w, ctx))
+        .or_else(|| add_term(model, w, ctx))
+        .or_else(|| associate(model, w, ctx))
+}
+
+fn language_nav(model: &Model, w: &[String]) -> Option<Command> {
+    const NAV: &[&str] = &[
+        "zoom into",
+        "zoom in on",
+        "zoom in to",
+        "go to",
+        "go into",
+        "navigate to",
+        "switch to",
+        "open",
+        "show me",
+        "show",
+        "look at",
+        "drill into",
+    ];
+    let v = NAV.iter().find(|v| at(w, 0, v))?;
+    let rest = clean_words(&w[plen(v)..]);
+    let s = rest.join(" ");
+    if [
+        "context map",
+        "contexts",
+        "bounded contexts",
+        "strategic design",
+        "domain map",
+        "map of the contexts",
+        "map of contexts",
+    ]
+    .contains(&s.as_str())
+    {
+        return Some(Command::Navigate {
+            view: ViewKind::ContextMap.key(),
+        });
+    }
+    for lead in [
+        "ubiquitous language of",
+        "language of",
+        "glossary of",
+        "vocabulary of",
+        "terms of",
+        "domain model of",
+        "glossary for",
+        "language for",
+        "terms in",
+    ] {
+        if at(&rest, 0, lead) {
+            let c = context_of(model, &rest[plen(lead)..])?;
+            return Some(Command::Navigate {
+                view: ViewKind::Domain(c).key(),
+            });
+        }
+    }
+    for tail in [
+        "ubiquitous language",
+        "language",
+        "glossary",
+        "vocabulary",
+        "terms",
+        "domain model",
+        "bounded context",
+    ] {
+        let n = plen(tail);
+        if rest.len() > n && at(&rest, rest.len() - n, tail) {
+            let c = context_of(model, &rest[..rest.len() - n])?;
+            return Some(Command::Navigate {
+                view: ViewKind::Domain(c).key(),
+            });
+        }
+    }
+    if rest.len() > 1 && rest.last().is_some_and(|l| l == "context") {
+        let head = &rest[..rest.len() - 1];
+        if resolve_scored(model, &head.join(" ")).is_none() {
+            let c = context_of(model, head)?;
+            return Some(Command::Navigate {
+                view: ViewKind::Domain(c).key(),
+            });
+        }
+    }
+    None
+}
+
+fn subdomain_at(w: &[String], pos: usize) -> Option<SubdomainType> {
+    match w.get(pos).map(String::as_str) {
+        Some("core") => Some(SubdomainType::Core),
+        Some("supporting") | Some("support") => Some(SubdomainType::Supporting),
+        Some("generic") => Some(SubdomainType::Generic),
+        _ => None,
+    }
+}
+
+fn context_op(model: &Model, name_words: &[String], subdomain: Option<SubdomainType>) -> Op {
+    match context_of(model, name_words) {
+        Some(id) => Op::Context {
+            name: model.context(&id).unwrap().name.clone(),
+            id: Some(id),
+            subdomain,
+            description: None,
+            team: None,
+            namespace: None,
+        },
+        None => Op::Context {
+            id: None,
+            name: title_case(&clean_words(name_words)),
+            subdomain,
+            description: None,
+            team: None,
+            namespace: None,
+        },
+    }
+}
+
+fn new_context(model: &Model, w: &[String]) -> Option<Command> {
+    if let Some((x, rest)) = split_is(
+        w,
+        &[
+            "is a new bounded context",
+            "is a bounded context",
+            "is its own bounded context",
+            "is a separate bounded context",
+        ],
+    ) {
+        if rest.is_empty() {
+            return ops(vec![context_op(model, x, None)]);
+        }
+    }
+    let lead = ["add", "create", "introduce", "new", "there is", "there's", "we have"]
+        .iter()
+        .find(|l| at(w, 0, l))?;
+    let mut rest = strip_articles(&w[plen(lead)..]).to_vec();
+    let sub = subdomain_at(&rest, 0);
+    if sub.is_some() {
+        rest.remove(0);
+    }
+    let noun = ["bounded context", "context", "subdomain", "sub domain", "domain"]
+        .iter()
+        .find(|n| at(&rest, 0, n))?;
+    rest.drain(..plen(noun));
+    // "add a domain event called …" is a term, not a context
+    if noun.ends_with("domain") && !["called", "named", "for"].iter().any(|c| at(&rest, 0, c)) {
+        return None;
+    }
+    for c in ["called", "named", "for"] {
+        if at(&rest, 0, c) {
+            rest.remove(0);
+        }
+    }
+    if rest.is_empty() || rest.len() > 5 {
+        return None;
+    }
+    ops(vec![context_op(model, &rest, sub)])
+}
+
+fn subdomain(model: &Model, w: &[String]) -> Option<Command> {
+    let i = (1..w.len()).find(|&i| w[i] == "is")?;
+    let mut rest: Vec<String> = w[i + 1..]
+        .iter()
+        .filter(|x| !["a", "an", "the", "our", "part", "of"].contains(&x.as_str()))
+        .cloned()
+        .collect();
+    let sub = subdomain_at(&rest, 0)?;
+    rest.remove(0);
+    let ok = rest
+        .iter()
+        .all(|x| ["domain", "subdomain", "sub", "context", "bounded"].contains(&x.as_str()));
+    if !ok || (rest.is_empty() && context_of(model, &w[..i]).is_none()) {
+        return None;
+    }
+    ops(vec![context_op(model, &w[..i], Some(sub))])
+}
+
+fn context_map(model: &Model, w: &[String]) -> Option<Command> {
+    use ContextPattern::*;
+    // (phrase, speaker is upstream, patterns)
+    const RULES: &[(&str, bool, &[ContextPattern])] = &[
+        ("is downstream of", false, &[]),
+        ("is downstream from", false, &[]),
+        ("is upstream of", true, &[]),
+        ("is upstream from", true, &[]),
+        ("conforms to", false, &[Conformist]),
+        ("is conformist to", false, &[Conformist]),
+        ("is a conformist of", false, &[Conformist]),
+        ("uses an anti corruption layer for", false, &[AnticorruptionLayer]),
+        ("uses an anti corruption layer to talk to", false, &[AnticorruptionLayer]),
+        ("uses an anti corruption layer towards", false, &[AnticorruptionLayer]),
+        ("uses an anti corruption layer with", false, &[AnticorruptionLayer]),
+        ("uses an anti corruption layer against", false, &[AnticorruptionLayer]),
+        ("uses an anticorruption layer for", false, &[AnticorruptionLayer]),
+        ("uses an anticorruption layer to talk to", false, &[AnticorruptionLayer]),
+        ("uses an anticorruption layer towards", false, &[AnticorruptionLayer]),
+        ("uses an anticorruption layer with", false, &[AnticorruptionLayer]),
+        ("uses an anticorruption layer against", false, &[AnticorruptionLayer]),
+        ("uses an acl for", false, &[AnticorruptionLayer]),
+        ("has an anti corruption layer for", false, &[AnticorruptionLayer]),
+        ("has an anticorruption layer for", false, &[AnticorruptionLayer]),
+        ("protects itself from", false, &[AnticorruptionLayer]),
+        ("is a customer of", false, &[CustomerSupplier]),
+        ("supplies", true, &[CustomerSupplier]),
+        ("is a supplier for", true, &[CustomerSupplier]),
+        ("is a supplier of", true, &[CustomerSupplier]),
+        ("is the supplier for", true, &[CustomerSupplier]),
+        ("offers an open host service to", true, &[OpenHostService]),
+        ("offers an open host service for", true, &[OpenHostService]),
+        ("provides an open host service to", true, &[OpenHostService]),
+        ("provides an open host service for", true, &[OpenHostService]),
+        ("exposes an open host service to", true, &[OpenHostService]),
+        ("exposes an open host service for", true, &[OpenHostService]),
+        ("offers a published language to", true, &[PublishedLanguage]),
+        ("provides a published language to", true, &[PublishedLanguage]),
+        ("is a partner of", true, &[Partnership]),
+        ("partners with", true, &[Partnership]),
+        ("has a partnership with", true, &[Partnership]),
+        ("works in partnership with", true, &[Partnership]),
+        ("shares a kernel with", true, &[SharedKernel]),
+        ("has a shared kernel with", true, &[SharedKernel]),
+        ("goes separate ways from", true, &[SeparateWays]),
+        ("depends on", false, &[]),
+    ];
+    let (x, y, upstream, patterns) = RULES
+        .iter()
+        .find_map(|(p, up, pats)| split_is(w, &[p]).map(|(x, y)| (x, y, *up, *pats)))?;
+    let (a, b) = (context_of(model, x)?, context_of(model, y)?);
+    if a == b {
+        return None;
+    }
+    // "depends on" is also an element relationship: only when no element is named
+    if patterns.is_empty()
+        && !upstream
+        && w.iter().any(|t| t == "depends")
+        && (resolve_scored(model, &x.join(" ")).is_some() || resolve_scored(model, &y.join(" ")).is_some())
+    {
+        return None;
+    }
+    let (u, d) = if upstream { (a, b) } else { (b, a) };
+    let mut all: Vec<ContextPattern> = model
+        .context_map
+        .iter()
+        .find(|r| (r.upstream == u && r.downstream == d) || (r.upstream == d && r.downstream == u))
+        .map(|r| r.patterns.clone())
+        .unwrap_or_default();
+    for p in patterns {
+        if !all.contains(p) {
+            all.push(*p);
+        }
+    }
+    ops(vec![Op::MapContexts {
+        upstream: u,
+        downstream: d,
+        patterns: all,
+        description: None,
+    }])
+}
+
+fn element_in_context(model: &Model, w: &[String]) -> Option<Command> {
+    let ends_ctx = |r: &[String]| r.last().is_some_and(|l| l == "context" || l == "subdomain");
+    let (x, y) = if let Some(v) = ["put", "move", "assign"].iter().find(|v| at(w, 0, v)) {
+        let rest = &w[plen(v)..];
+        let i = (1..rest.len()).find(|&i| ["in", "into", "to", "under"].contains(&rest[i].as_str()))?;
+        (rest[..i].to_vec(), rest[i + 1..].to_vec())
+    } else {
+        let (x, y) = split_is(w, &["belongs to", "is part of", "is in", "lives in", "sits in", "is owned by"])?;
+        (x.to_vec(), y.to_vec())
+    };
+    if !ends_ctx(&y) {
+        return None;
+    }
+    let c = context_of(model, &y)?;
+    let id = resolve_whole(model, &x)?;
+    ops(vec![Op::Update {
+        target: id,
+        set: ElementPatch {
+            context: Some(c),
+            ..Default::default()
+        },
+    }])
+}
+
+fn define(model: &Model, w: &[String], ctx: &Context) -> Option<Command> {
+    let (w, pre) = split_context_prefix(model, w);
+    let (x, d): (Vec<String>, Vec<String>) = if at(&w, 0, "define") {
+        let (x, d) = split_is(&w[1..], &["as", "to be"])?;
+        (x.to_vec(), d.to_vec())
+    } else if at(&w, 0, "by") {
+        let (x, d) = split_is(&w[1..], &["we mean", "i mean", "you mean"])?;
+        (x.to_vec(), d.to_vec())
+    } else if let Some(l) = ["the definition of", "definition of", "our definition of"]
+        .iter()
+        .find(|l| at(&w, 0, l))
+    {
+        let (x, d) = split_is(&w[plen(l)..], &["is"])?;
+        (x.to_vec(), d.to_vec())
+    } else {
+        let (x, d) = split_is(&w, &["is defined as", "means", "is what we call", "stands for"])?;
+        (x.to_vec(), d.to_vec())
+    };
+    if d.len() < 2 {
+        return None;
+    }
+    let mut def = term_target(model, &x, pre, ctx)?;
+    def.definition = Some(sentence_case(&d));
+    ops(vec![def.op()])
+}
+
+fn alias(model: &Model, w: &[String], ctx: &Context) -> Option<Command> {
+    let (term, other) = if let Some((x, y)) = split_is(
+        w,
+        &[
+            "is also called",
+            "is also known as",
+            "is sometimes called",
+            "is also referred to as",
+            "aka",
+            "a k a",
+        ],
+    ) {
+        (x.to_vec(), y.to_vec())
+    } else if let Some((y, x)) = split_is(
+        w,
+        &[
+            "is another word for",
+            "is a synonym for",
+            "is a synonym of",
+            "is another name for",
+            "is short for",
+        ],
+    ) {
+        (x.to_vec(), y.to_vec())
+    } else {
+        let l = ["also say", "we also say", "you can also say"].iter().find(|l| at(w, 0, l))?;
+        let (y, x) = split_is(&w[plen(l)..], &["for", "instead of"])?;
+        (x.to_vec(), y.to_vec())
+    };
+    let other = clean_words(&other);
+    if other.is_empty() {
+        return None;
+    }
+    let mut def = term_target(model, &term, None, ctx)?;
+    def.aliases = vec![title_case(&other)];
+    ops(vec![def.op()])
+}
+
+fn avoid(model: &Model, w: &[String], ctx: &Context) -> Option<Command> {
+    const DONT: &[&str] = &[
+        "don't say",
+        "do not say",
+        "dont say",
+        "stop saying",
+        "never say",
+        "don't call it",
+        "do not call it",
+        "dont call it",
+        "don't use",
+        "do not use",
+        "don't use the word",
+        "do not use the word",
+    ];
+    let (bad, good): (Vec<String>, Vec<String>) = if let Some(l) = DONT.iter().rev().find(|l| at(w, 0, l)) {
+        let (y, x) = split_is(&w[plen(l)..], &["but say", "say", "call it", "use", "instead say", "but"])?;
+        (y.to_vec(), x.to_vec())
+    } else if let Some(l) = ["say", "call it", "use the word", "use"].iter().find(|l| at(w, 0, l)) {
+        let (x, y) = split_is(&w[plen(l)..], &["instead of", "rather than", "not"])?;
+        (y.to_vec(), x.to_vec())
+    } else if at(w, 0, "avoid") {
+        let mut rest = &w[1..];
+        for l in ["the word", "the term", "saying", "calling it", "using"] {
+            if at(rest, 0, l) {
+                rest = &rest[plen(l)..];
+            }
+        }
+        let (y, x) = split_is(rest, &["for", "when you mean", "when we mean", "use", "say"])?;
+        (y.to_vec(), x.to_vec())
+    } else if let Some((x, y)) = split_is(w, &["not"]).filter(|(x, _)| x.first().is_some_and(|f| f == "it's" || f == "its")) {
+        (y.to_vec(), x[1..].to_vec())
+    } else {
+        return None;
+    };
+    let bad = clean_words(&bad);
+    if bad.is_empty() || bad.len() > 4 {
+        return None;
+    }
+    let mut def = term_target(model, &good, None, ctx)?;
+    def.avoid = vec![bad.join(" ")];
+    ops(vec![def.op()])
+}
+
+/// "order in sales is called sales order in billing"
+fn translation(model: &Model, w: &[String]) -> Option<Command> {
+    let (left, right) = split_is(
+        w,
+        &[
+            "corresponds to",
+            "maps to",
+            "translates to",
+            "is called",
+            "is known as",
+            "is the same as",
+            "becomes",
+        ],
+    )?;
+    let (lx, lc) = split_context_suffix(model, left);
+    let (rx, rc) = split_context_suffix(model, right);
+    let (lc, rc) = (lc?, rc?);
+    if lc == rc {
+        return None;
+    }
+    let side = |x: &[String], c: &str| -> Option<Def> {
+        let words = clean_words(x);
+        if words.is_empty() {
+            return None;
+        }
+        match term_of(model, &words, Some(c)).filter(|id| model.term(id).and_then(|t| t.context.as_deref()) == Some(c)) {
+            Some(id) => Some(Def {
+                name: model.term(&id)?.name.clone(),
+                id: Some(id),
+                ..Default::default()
+            }),
+            None => Some(Def {
+                name: title_case(&words),
+                context: Some(c.to_string()),
+                ..Default::default()
+            }),
+        }
+    };
+    let (a, mut b) = (side(&lx, &lc)?, side(&rx, &rc)?);
+    let a_id = def_id(&a);
+    b.maps_to = vec![a_id];
+    let mut v = vec![];
+    if a.id.is_none() {
+        v.push(a.op());
+    }
+    v.push(b.op());
+    ops(v)
+}
+
+fn generalisation(model: &Model, w: &[String], ctx: &Context) -> Option<Command> {
+    let (x, y) = split_is(
+        w,
+        &[
+            "is a kind of",
+            "is a type of",
+            "is a special kind of",
+            "is a sort of",
+            "is a subtype of",
+            "is a specialisation of",
+            "is a specialization of",
+            "is a form of",
+            "are a kind of",
+            "are a type of",
+        ],
+    )?;
+    let parent = term_target(model, y, None, ctx)?;
+    let parent_ctx = parent
+        .context
+        .clone()
+        .or_else(|| parent.id.as_deref().and_then(|i| model.term(i)).and_then(|t| t.context.clone()));
+    let mut child = term_target(model, x, parent_ctx, ctx)?;
+    child.is_a = Some(def_id(&parent));
+    let mut v = vec![];
+    if parent.id.is_none() {
+        v.push(parent.op());
+    }
+    v.push(child.op());
+    ops(v)
+}
+
+fn aggregate_member(model: &Model, w: &[String], ctx: &Context) -> Option<Command> {
+    let (x, y) = split_is(w, &["belongs to", "is part of", "is in", "lives in", "sits in", "is inside"])?;
+    let y = clean_words(y);
+    if y.last()? != "aggregate" || y.len() < 2 {
+        return None;
+    }
+    let mut agg = term_target(model, &y[..y.len() - 1], None, ctx)?;
+    let agg_ctx = agg
+        .context
+        .clone()
+        .or_else(|| agg.id.as_deref().and_then(|i| model.term(i)).and_then(|t| t.context.clone()));
+    let mut member = term_target(model, x, agg_ctx, ctx)?;
+    member.aggregate = Some(def_id(&agg));
+    let mut v = vec![];
+    if agg.id.is_none()
+        || model
+            .term(agg.id.as_deref().unwrap_or(""))
+            .is_some_and(|t| t.kind == TermKind::Concept)
+    {
+        agg.kind = Some(TermKind::Aggregate);
+        v.push(agg.op());
+    }
+    v.push(member.op());
+    ops(v)
+}
+
+fn term_kind(model: &Model, w: &[String], ctx: &Context) -> Option<Command> {
+    let i = (1..w.len()).find(|&i| w[i] == "is" || w[i] == "are")?;
+    let (x, rest) = (&w[..i], strip_articles(&w[i + 1..]));
+    let (kind, n) = term_kind_at(rest, 0)?;
+    let (tail, explicit) = split_context_suffix(model, &rest[n..]);
+    if !tail.is_empty() {
+        return None;
+    }
+    let words = clean_words(x);
+    let hint = explicit.clone().or_else(|| default_context(model, ctx));
+    let is_term = term_of(model, &words, hint.as_deref()).is_some();
+    if !is_term
+        && (resolve_scored(model, &words.join(" ")).is_some() || (hint.is_none() && model.contexts.is_empty() && model.terms.is_empty()))
+    {
+        return None; // an element ("the order service is a service"): not ours
+    }
+    let mut def = term_target(model, x, explicit, ctx)?;
+    def.kind = Some(kind);
+    ops(vec![def.op()])
+}
+
+fn add_term(model: &Model, w: &[String], ctx: &Context) -> Option<Command> {
+    let lead = ["add", "define", "create", "new", "introduce"].iter().find(|l| at(w, 0, l))?;
+    let rest = strip_articles(&w[plen(lead)..]);
+    let (kind, n) = term_kind_at(rest, 0).or_else(|| at(rest, 0, "word").then_some((TermKind::Concept, 1)))?;
+    let mut rest = rest[n..].to_vec();
+    for c in ["called", "named", "for"] {
+        if at(&rest, 0, c) {
+            rest.remove(0);
+        }
+    }
+    if rest.is_empty() {
+        return None;
+    }
+    let mut def = term_target(model, &rest, None, ctx)?;
+    def.kind = Some(kind);
+    ops(vec![def.op()])
+}
+
+fn cardinality_at(w: &[String]) -> (Option<String>, usize) {
+    const CARDS: &[(&str, &str)] = &[
+        ("one or more", "1..*"),
+        ("at least one", "1..*"),
+        ("zero or more", "0..*"),
+        ("zero or one", "0..1"),
+        ("at most one", "0..1"),
+        ("an optional", "0..1"),
+        ("optionally a", "0..1"),
+        ("optionally an", "0..1"),
+        ("exactly one", "1"),
+        ("a single", "1"),
+        ("one", "1"),
+        ("many", "0..*"),
+        ("several", "0..*"),
+        ("multiple", "0..*"),
+        ("lots of", "0..*"),
+        ("a list of", "0..*"),
+        ("a", "1"),
+        ("an", "1"),
+    ];
+    if let Some((p, c)) = CARDS.iter().find(|(p, _)| at(w, 0, p)) {
+        return (Some(c.to_string()), plen(p));
+    }
+    match w.first().and_then(|n| n.parse::<u32>().ok()) {
+        Some(n) => (Some(n.to_string()), 1),
+        None => (None, 0),
+    }
+}
+
+fn associate(model: &Model, w: &[String], ctx: &Context) -> Option<Command> {
+    const VERBS: &[&str] = &[
+        "has",
+        "have",
+        "contains",
+        "contain",
+        "includes",
+        "include",
+        "holds",
+        "references",
+        "refers to",
+        "is made of",
+        "consists of",
+        "owns",
+        "raises",
+        "emits",
+        "produces",
+        "triggers",
+        "is computed from",
+        "is derived from",
+        "is shown as",
+        "is drawn as",
+        "results in",
+        "is assigned to",
+        "is placed by",
+        "places",
+        "creates",
+        "issues",
+        "reads",
+        "writes",
+        "pays",
+        "settles",
+    ];
+    let hint = default_context(model, ctx);
+    for i in 1..w.len() {
+        let Some(v) = VERBS.iter().find(|v| at(w, i, v)) else { continue };
+        let from = term_of(model, &w[..i], hint.as_deref())?;
+        let fctx = model.term(&from).and_then(|t| t.context.clone());
+        let rest = &w[i + plen(v)..];
+        let (card, n) = cardinality_at(rest);
+        let to = term_of(model, &rest[n..], fctx.as_deref().or(hint.as_deref()))?;
+        let verb = match *v {
+            "have" => "has",
+            "contain" => "contains",
+            "include" => "includes",
+            v => v,
+        };
+        return ops(vec![Op::RelateTerms {
+            from,
+            verb: verb.to_string(),
+            to,
+            cardinality: card,
+        }]);
+    }
+    None
 }
 
 #[cfg(test)]
@@ -1396,5 +2235,119 @@ mod tests {
         assert_eq!(r.len(), 2);
         let r = interpret(&model(), "zoom into the shop and then remove the orders db", &Context::default());
         assert_eq!(r.len(), 2);
+    }
+
+    /// Interpret and apply every utterance in turn; panics on anything not understood.
+    fn say_all(mut m: Model, lines: &[&str], view: Option<&str>) -> Model {
+        let ctx = Context {
+            view: view.map(|v| ViewKind::parse(v).unwrap()),
+        };
+        for line in lines {
+            let r = interpret(&m, line, &ctx);
+            assert!(!r.is_empty(), "not understood: {line}");
+            for i in r {
+                match i.command {
+                    Command::Ops { ops } => m = apply_all(&m, &ops).map_err(|(_, e)| format!("{line}: {e} ({ops:?})")).unwrap().0,
+                    c => panic!("{line}: unexpected {c:?}"),
+                }
+            }
+        }
+        m
+    }
+
+    #[test]
+    fn strategic_design_by_voice() {
+        let m = say_all(
+            model(),
+            &[
+                "add a core bounded context called sales",
+                "add a context called billing",
+                "billing is a generic subdomain",
+                "billing is downstream of sales",
+                "billing conforms to sales",
+                "add a bounded context called payments",
+                "billing uses an anti-corruption layer for the payments context",
+                "the order service belongs to the sales context",
+            ],
+            None,
+        );
+        assert_eq!(m.context("sales").unwrap().subdomain, SubdomainType::Core);
+        assert_eq!(m.context("billing").unwrap().subdomain, SubdomainType::Generic);
+        let r = &m.context_map[0];
+        assert_eq!((r.upstream.as_str(), r.downstream.as_str()), ("sales", "billing"));
+        assert_eq!(r.patterns, vec![ContextPattern::Conformist]);
+        assert_eq!(m.context_map[1].patterns, vec![ContextPattern::AnticorruptionLayer]);
+        assert_eq!(m.context_map[1].upstream, "payments");
+        assert_eq!(m.element("order-service").unwrap().context.as_deref(), Some("sales"));
+    }
+
+    #[test]
+    fn ubiquitous_language_by_voice() {
+        let base = say_all(
+            model(),
+            &["add a core bounded context called sales", "add a context called billing"],
+            None,
+        );
+        let m = say_all(
+            base,
+            &[
+                "define order as a customer's request to buy products",
+                "an order is an aggregate",
+                "an order line is part of the order aggregate",
+                "an order has one or more order lines",
+                "a rush order is a kind of order",
+                "an order is also called a purchase",
+                "don't say basket, say order",
+                "add a domain event called order placed",
+                "order placed means an order was accepted",
+            ],
+            Some("domain:sales"),
+        );
+        let order = m.term("sales.order").expect("order defined in the context being looked at");
+        assert_eq!(order.definition.as_deref(), Some("A customer's request to buy products"));
+        assert_eq!(order.kind, TermKind::Aggregate);
+        assert_eq!(order.aliases, vec!["Purchase"]);
+        assert_eq!(order.avoid, vec!["basket"]);
+        assert_eq!(order.relations[0].to, "sales.order-line");
+        assert_eq!(order.relations[0].cardinality.as_deref(), Some("1..*"));
+        assert_eq!(m.term("sales.order-line").unwrap().aggregate.as_deref(), Some("sales.order"));
+        assert_eq!(m.term("sales.rush-order").unwrap().is_a.as_deref(), Some("sales.order"));
+        assert_eq!(m.term("sales.order-placed").unwrap().kind, TermKind::DomainEvent);
+        assert!(m.term("sales.order-placed").unwrap().definition.is_some());
+
+        // translations between contexts, and context prefixes
+        let m = say_all(
+            m,
+            &[
+                "order in sales is called sales order in billing",
+                "in billing, an invoice means a request for payment",
+            ],
+            None,
+        );
+        assert_eq!(m.term("billing.sales-order").unwrap().maps_to, vec!["sales.order"]);
+        assert_eq!(m.term("sales.order").unwrap().maps_to, vec!["billing.sales-order"]);
+        assert!(m.term("billing.invoice").is_some());
+    }
+
+    #[test]
+    fn language_navigation_and_no_false_positives() {
+        let m = say_all(model(), &["add a context called billing"], None);
+        let nav = |t: &str| match interpret(&m, t, &Context::default()).first().map(|i| i.command.clone()) {
+            Some(Command::Navigate { view }) => view,
+            other => panic!("{t}: {other:?}"),
+        };
+        assert_eq!(nav("show me the context map"), "contextmap");
+        assert_eq!(nav("zoom into the billing context"), "domain:billing");
+        assert_eq!(nav("show the language of billing"), "domain:billing");
+        assert_eq!(nav("zoom into the shop"), "containers:shop");
+        // C4 phrasing still goes to the C4 rules
+        match single_op("the web app calls the order service over https") {
+            Op::Relate { .. } => {}
+            o => panic!("{o:?}"),
+        }
+        match single_op("the orders db is a database") {
+            Op::Update { .. } => {}
+            o => panic!("{o:?}"),
+        }
     }
 }

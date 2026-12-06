@@ -12,8 +12,11 @@
 //! is resolved with [`crate::resolve`]. A batch is applied atomically.
 
 use crate::format::relationship_id;
-use crate::model::{slugify, Element, Flow, FlowStep, Interaction, Kind, Model, Relationship, Status};
-use crate::resolve::resolve;
+use crate::model::{
+    slugify, ContextPattern, Element, Flow, FlowStep, Interaction, Kind, Model, Relationship, Status, SubdomainType, TermKind,
+};
+
+use crate::resolve::{resolve, resolve_context};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -36,6 +39,9 @@ pub struct ElementPatch {
     pub external: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
+    /// Bounded context (id or name; empty clears).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -75,6 +81,8 @@ pub enum Op {
         external: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tags: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        context: Option<String>,
     },
     /// Change fields of an element.
     Update {
@@ -146,6 +154,81 @@ pub enum Op {
     RemoveFlow {
         target: String,
     },
+
+    // ---- domain-driven design ----
+    /// Add or update a bounded context.
+    Context {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        name: String,
+        #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+        subdomain: Option<SubdomainType>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        team: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        namespace: Option<String>,
+    },
+    /// Remove a bounded context with its terms and context-map relations.
+    RemoveContext {
+        target: String,
+    },
+    /// Add or replace the relation between two contexts on the context map.
+    MapContexts {
+        upstream: String,
+        downstream: String,
+        #[serde(default)]
+        patterns: Vec<ContextPattern>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+    },
+    UnmapContexts {
+        upstream: String,
+        downstream: String,
+    },
+    /// Add a term to the ubiquitous language, or update it (lists are merged).
+    Define {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        context: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<TermKind>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        definition: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        aliases: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        avoid: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        aggregate: Option<String>,
+        #[serde(rename = "isA", default, skip_serializing_if = "Option::is_none")]
+        is_a: Option<String>,
+        #[serde(rename = "mapsTo", default, skip_serializing_if = "Vec::is_empty")]
+        maps_to: Vec<String>,
+        #[serde(rename = "implementedBy", default, skip_serializing_if = "Vec::is_empty")]
+        implemented_by: Vec<String>,
+    },
+    /// Remove a term and every reference to it.
+    Undefine {
+        target: String,
+    },
+    /// Associate two terms: "an Order contains 1..* Order Lines".
+    RelateTerms {
+        from: String,
+        verb: String,
+        to: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cardinality: Option<String>,
+    },
+    UnrelateTerms {
+        from: String,
+        to: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        verb: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -170,6 +253,14 @@ pub enum Change {
     Meta,
     FlowSet { id: String },
     FlowRemoved { id: String },
+    ContextSet { id: String, created: bool },
+    ContextRemoved { id: String },
+    ContextsMapped { upstream: String, downstream: String },
+    ContextsUnmapped { upstream: String, downstream: String },
+    TermDefined { id: String, created: bool },
+    TermRemoved { id: String },
+    TermsRelated { from: String, to: String },
+    TermsUnrelated { from: String, to: String },
 }
 
 impl Change {
@@ -209,6 +300,14 @@ impl Change {
             Change::Meta => "updated model metadata".into(),
             Change::FlowSet { id } => format!("set flow {id}"),
             Change::FlowRemoved { id } => format!("removed flow {id}"),
+            Change::ContextSet { id, created } => format!("{} bounded context {id}", if *created { "added" } else { "updated" }),
+            Change::ContextRemoved { id } => format!("removed bounded context {id}"),
+            Change::ContextsMapped { upstream, downstream } => format!("mapped {upstream} -> {downstream}"),
+            Change::ContextsUnmapped { upstream, downstream } => format!("unmapped {upstream} -> {downstream}"),
+            Change::TermDefined { id, created } => format!("{} term {id}", if *created { "defined" } else { "updated" }),
+            Change::TermRemoved { id } => format!("removed term {id}"),
+            Change::TermsRelated { from, to } => format!("related terms {from} -> {to}"),
+            Change::TermsUnrelated { from, to } => format!("unrelated terms {from} -> {to}"),
         }
     }
 }
@@ -265,6 +364,37 @@ pub fn check_structure(model: &Model) -> Result<(), String> {
             }
         }
     }
+    let mut cids = HashSet::new();
+    for c in &model.contexts {
+        if !cids.insert(c.id.as_str()) {
+            return Err(format!("duplicate bounded context `{}`", c.id));
+        }
+    }
+    for e in &model.elements {
+        if let Some(c) = &e.context {
+            if !cids.contains(c.as_str()) {
+                return Err(format!("{}: unknown bounded context `{c}`", e.id));
+            }
+        }
+    }
+    let mut tids = HashSet::new();
+    for t in &model.terms {
+        if !tids.insert(t.id.as_str()) {
+            return Err(format!("duplicate term `{}`", t.id));
+        }
+        if let Some(c) = &t.context {
+            if !cids.contains(c.as_str()) {
+                return Err(format!("term {}: unknown bounded context `{c}`", t.id));
+            }
+        }
+    }
+    for r in &model.context_map {
+        for end in [&r.upstream, &r.downstream] {
+            if !cids.contains(end.as_str()) {
+                return Err(format!("context map refers to unknown bounded context `{end}`"));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -309,6 +439,7 @@ pub fn apply_op(model: &mut Model, op: &Op) -> Result<Change, OpError> {
             status,
             external,
             tags,
+            context,
         } => {
             let name = name.trim();
             if name.is_empty() {
@@ -335,6 +466,10 @@ pub fn apply_op(model: &mut Model, op: &Op) -> Result<Change, OpError> {
             e.status = status.unwrap_or_default();
             e.external = *external;
             e.tags = tags.clone();
+            e.context = match context.as_deref().filter(|c| !c.trim().is_empty()) {
+                Some(c) => Some(resolve_context(model, c)?),
+                None => None,
+            };
             model.elements.push(e);
             Ok(Change::Added { id, kind: *kind })
         }
@@ -360,6 +495,14 @@ pub fn apply_op(model: &mut Model, op: &Op) -> Result<Change, OpError> {
             if let Some(t) = &set.tags {
                 e.tags = t.clone();
             }
+            if let Some(c) = &set.context {
+                let c = if c.trim().is_empty() {
+                    None
+                } else {
+                    Some(resolve_context(model, c)?)
+                };
+                model.element_mut(&id).unwrap().context = c;
+            }
             Ok(Change::Updated { id })
         }
         Op::Remove { target } => {
@@ -378,6 +521,7 @@ pub fn apply_op(model: &mut Model, op: &Op) -> Result<Change, OpError> {
             for f in &mut model.flows {
                 f.steps.retain(|s| !set.contains(s.from.as_str()) && !set.contains(s.to.as_str()));
             }
+            crate::domain::prune_element_refs(model);
             Ok(Change::Removed { ids, relationships: rels })
         }
         Op::Move { target, parent } => {
@@ -493,6 +637,7 @@ pub fn apply_op(model: &mut Model, op: &Op) -> Result<Change, OpError> {
             }
             Ok(Change::FlowRemoved { id: target.clone() })
         }
+        op => crate::domain::apply(model, op),
     }
 }
 
@@ -593,6 +738,73 @@ pub fn summarize(op: &Op) -> String {
         Op::Meta { .. } => "Update model metadata".into(),
         Op::Flow { name, steps, .. } => format!("Flow “{name}” ({} steps)", steps.len()),
         Op::RemoveFlow { target } => format!("Remove flow {target}"),
+        Op::Context { name, subdomain, .. } => match subdomain {
+            Some(t) => format!("Bounded context “{name}” ({} domain)", t.as_str()),
+            None => format!("Bounded context “{name}”"),
+        },
+        Op::RemoveContext { target } => format!("Remove bounded context {target}"),
+        Op::MapContexts {
+            upstream,
+            downstream,
+            patterns,
+            ..
+        } => format!(
+            "Context map: {upstream} → {downstream}{}",
+            if patterns.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", patterns.iter().map(|p| p.abbreviation()).collect::<Vec<_>>().join(", "))
+            }
+        ),
+        Op::UnmapContexts { upstream, downstream } => format!("Unmap {upstream} → {downstream}"),
+        Op::Define {
+            name,
+            context,
+            kind,
+            definition,
+            aliases,
+            avoid,
+            aggregate,
+            is_a,
+            ..
+        } => {
+            let mut s = format!("Term “{name}”");
+            if let Some(c) = context {
+                s += &format!(" in {c}");
+            }
+            if let Some(k) = kind {
+                s += &format!(" ({})", k.as_str().replace('-', " "));
+            }
+            if let Some(d) = definition {
+                s += &format!(": {d}");
+            }
+            if !aliases.is_empty() {
+                s += &format!(" · aka {}", aliases.join(", "));
+            }
+            if !avoid.is_empty() {
+                s += &format!(" · avoid {}", avoid.join(", "));
+            }
+            if let Some(a) = aggregate {
+                s += &format!(" · part of {a}");
+            }
+            if let Some(i) = is_a {
+                s += &format!(" · is a {i}");
+            }
+            s
+        }
+        Op::Undefine { target } => format!("Remove term {target}"),
+        Op::RelateTerms {
+            from,
+            verb,
+            to,
+            cardinality,
+        } => {
+            format!(
+                "{from} {verb} {}{to}",
+                cardinality.as_deref().map(|c| format!("{c} ")).unwrap_or_default()
+            )
+        }
+        Op::UnrelateTerms { from, to, .. } => format!("Unrelate terms {from} → {to}"),
     }
 }
 

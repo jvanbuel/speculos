@@ -12,7 +12,7 @@ use anyhow::{anyhow, Result};
 use serde_json::json;
 use speculos_core::{export, ops, Model, Op};
 
-const SYSTEM: &str = r#"You maintain a C4 software architecture model while people talk about it.
+const SYSTEM: &str = r#"You maintain a C4 software architecture model and its domain model (DDD) while people talk about it.
 Read the latest conversation and propose operations that capture architecture facts that were stated or agreed.
 Only propose changes clearly supported by what was said; ignore chatter, questions and speculation that was rejected.
 Do not repeat what the model already contains. Prefer few, precise operations. Reference elements by their #id.
@@ -23,6 +23,11 @@ Metamodel:
 - component types: component, module, controller, repository, worker, ui, adapter, store
 - status: existing, proposed, deprecated, removed ("we plan to", "we will" => proposed)
 - relationship interaction: sync (request/response), async (events, queues), data (replication, batch)
+- bounded contexts (type core | supporting | generic), related on a context map with patterns:
+  partnership, shared-kernel, customer-supplier, conformist, anticorruption-layer, open-host-service, published-language, separate-ways
+- the ubiquitous language: terms in a context, kind concept | entity | value-object | aggregate | domain-event | command | policy | service | read-model | role,
+  with a definition, aliases, words to avoid, the aggregate they belong to, generalisation (isA), associations, and translations (mapsTo) to terms of other contexts.
+  When people agree what a word means, or that a word should not be used, record it.
 
 Respond with JSON: {"ops": [...]} where each op is one of
 {"op":"add","kind":"container","name":"Order Service","in":"<parent id>","type":"service","technology":"Go","description":"...","status":"proposed"}
@@ -30,6 +35,11 @@ Respond with JSON: {"ops": [...]} where each op is one of
 {"op":"update","target":"<id>","set":{"technology":"...","description":"...","status":"deprecated","team":"..."}}
 {"op":"remove","target":"<id>"}
 {"op":"unrelate","from":"<id>","to":"<id>"}
+{"op":"context","name":"Billing","type":"core","description":"..."}
+{"op":"mapContexts","upstream":"<context id>","downstream":"<context id>","patterns":["open-host-service","conformist"]}
+{"op":"define","name":"Invoice","context":"<context id>","kind":"aggregate","definition":"...","aliases":["Bill"],"avoid":["receipt"],"aggregate":"<term id>","isA":"<term id>","mapsTo":["<term id>"]}
+{"op":"relateTerms","from":"<term id>","verb":"contains","to":"<term id>","cardinality":"1..*"}
+{"op":"update","target":"<element id>","set":{"context":"<context id>"}}
 Use {"ops": []} when nothing should change."#;
 
 pub async fn interpret(url: &str, model_name: &str, model: &Model, segments: &[Segment]) -> Result<Vec<Op>> {

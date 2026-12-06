@@ -3,14 +3,16 @@
 //! * `landscape` — every person and software system;
 //! * `context:<system>` — one system and everything it talks to;
 //! * `containers:<system>` — the inside of a system;
-//! * `components:<container>` — the inside of a container.
+//! * `components:<container>` — the inside of a container;
+//! * `contextmap` — bounded contexts and how they relate (strategic DDD);
+//! * `domain:<context>` — the ubiquitous language of one bounded context.
 //!
 //! Relationships are modelled once, at the most detailed level you know, and
 //! **rolled up**: an edge between two components shows up as an edge between
 //! their containers in a container view and between their systems in the
 //! landscape. A view is therefore always consistent with every other view.
 
-use crate::model::{Element, Interaction, Kind, Model, Status};
+use crate::model::{BoundedContext, ContextPattern, Element, Interaction, Kind, Model, Status, SubdomainType, Term};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -21,6 +23,9 @@ pub enum ViewKind {
     Context(String),
     Containers(String),
     Components(String),
+    #[serde(rename = "contextmap")]
+    ContextMap,
+    Domain(String),
 }
 
 impl ViewKind {
@@ -29,14 +34,20 @@ impl ViewKind {
         if s.is_empty() || s == "landscape" {
             return Ok(ViewKind::Landscape);
         }
-        let (k, f) = s
-            .split_once(':')
-            .ok_or_else(|| format!("invalid view `{s}` (expected landscape, context:<id>, containers:<id> or components:<id>)"))?;
+        if matches!(s, "contextmap" | "context-map" | "contexts") {
+            return Ok(ViewKind::ContextMap);
+        }
+        let (k, f) = s.split_once(':').ok_or_else(|| {
+            format!(
+                "invalid view `{s}` (expected landscape, context:<id>, containers:<id>, components:<id>, contextmap or domain:<context>)"
+            )
+        })?;
         let f = f.to_string();
         match k {
             "context" => Ok(ViewKind::Context(f)),
             "containers" => Ok(ViewKind::Containers(f)),
             "components" => Ok(ViewKind::Components(f)),
+            "domain" | "language" => Ok(ViewKind::Domain(f)),
             _ => Err(format!("unknown view kind `{k}`")),
         }
     }
@@ -47,11 +58,16 @@ impl ViewKind {
             ViewKind::Context(f) => format!("context:{f}"),
             ViewKind::Containers(f) => format!("containers:{f}"),
             ViewKind::Components(f) => format!("components:{f}"),
+            ViewKind::ContextMap => "contextmap".into(),
+            ViewKind::Domain(f) => format!("domain:{f}"),
         }
     }
 
     /// The natural "drill into" view for an element.
     pub fn zoom_into(model: &Model, id: &str) -> Option<ViewKind> {
+        if model.context(id).is_some() {
+            return Some(ViewKind::Domain(id.into()));
+        }
         let e = model.element(id)?;
         match e.kind {
             Kind::System => Some(ViewKind::Containers(id.into())),
@@ -68,6 +84,7 @@ impl ViewKind {
                 Some(s) => ViewKind::Containers(s),
                 None => ViewKind::Landscape,
             },
+            ViewKind::Domain(_) => ViewKind::ContextMap,
             _ => ViewKind::Landscape,
         }
     }
@@ -104,11 +121,39 @@ impl Lens {
     }
 }
 
+/// A node of a view: an element, a bounded context, a term, or a boundary
+/// drawn around other nodes. Element-shaped so that every view renders alike.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ViewNode {
-    #[serde(flatten)]
-    pub element: Element,
+    pub id: String,
+    /// person, system, container, component, context, term, aggregate (boundary)
+    pub kind: String,
+    pub name: String,
+    /// Archetype for elements, subdomain type for contexts, tactical kind for terms.
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub archetype: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub technology: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    #[serde(default)]
+    pub status: Status,
+    #[serde(default)]
+    pub external: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// Bounded context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub avoid: Vec<String>,
     /// The boundary this node is drawn inside (`None` = top level of the view).
     pub boundary: Option<String>,
     /// True when the node is drawn as an open boundary around other nodes.
@@ -133,6 +178,72 @@ pub struct ViewEdge {
     pub relationships: Vec<String>,
     /// True when at least one underlying relationship is between descendants.
     pub derived: bool,
+    /// relationship, association, is-a, translation, context-map
+    #[serde(default = "default_edge_kind")]
+    pub edge_kind: String,
+    /// Context-map patterns drawn at the upstream end (OHS, PL, SK, ...).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub upstream: Vec<String>,
+    /// Context-map patterns drawn at the downstream end (CF, ACL, ...).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub downstream: Vec<String>,
+}
+
+fn default_edge_kind() -> String {
+    "relationship".into()
+}
+
+impl ViewNode {
+    pub fn from_element(e: &Element) -> ViewNode {
+        ViewNode {
+            id: e.id.clone(),
+            kind: e.kind.as_str().into(),
+            name: e.name.clone(),
+            archetype: e.archetype.clone(),
+            description: e.description.clone(),
+            technology: e.technology.clone(),
+            team: e.team.clone(),
+            status: e.status,
+            external: e.external,
+            tags: e.tags.clone(),
+            parent: e.parent.clone(),
+            context: e.context.clone(),
+            aliases: vec![],
+            avoid: vec![],
+            boundary: None,
+            is_boundary: false,
+            child_count: 0,
+            zoom: None,
+        }
+    }
+
+    /// Archetype, falling back to the kind's default.
+    pub fn archetype_or_default(&self) -> &str {
+        match (&self.archetype, self.kind.as_str()) {
+            (Some(a), _) => a,
+            (None, "container") => "service",
+            (None, k) => k,
+        }
+    }
+}
+
+impl ViewEdge {
+    fn simple(id: String, from: &str, to: &str, kind: &str, label: Option<String>) -> ViewEdge {
+        ViewEdge {
+            id,
+            from: from.into(),
+            to: to.into(),
+            label,
+            technology: None,
+            interaction: Interaction::Sync,
+            status: Status::Existing,
+            relationships: vec![],
+            derived: false,
+            edge_kind: kind.into(),
+            upstream: vec![],
+            downstream: vec![],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -173,6 +284,8 @@ pub enum ViewError {
     Unknown(String),
     #[error("`{0}` is a {1}; this view needs a {2}")]
     WrongKind(String, Kind, Kind),
+    #[error("unknown bounded context `{0}`")]
+    UnknownContext(String),
 }
 
 fn plural(n: usize, word: &str) -> String {
@@ -180,6 +293,14 @@ fn plural(n: usize, word: &str) -> String {
 }
 
 pub fn compute(model: &Model, kind: &ViewKind, lens: Lens, flow: Option<&str>) -> Result<View, ViewError> {
+    match kind {
+        ViewKind::ContextMap => Ok(context_map(model, lens)),
+        ViewKind::Domain(c) => domain(model, c, lens),
+        _ => compute_c4(model, kind, lens, flow),
+    }
+}
+
+fn compute_c4(model: &Model, kind: &ViewKind, lens: Lens, flow: Option<&str>) -> Result<View, ViewError> {
     let idx = model.index();
     let visible_el = |id: &str| -> bool {
         // An element is visible if it and all its ancestors pass the lens.
@@ -211,6 +332,7 @@ pub fn compute(model: &Model, kind: &ViewKind, lens: Lens, flow: Option<&str>) -
             need(c, Kind::Container)?;
             (model.path(c), Some(c.clone()))
         }
+        _ => unreachable!(),
     };
     let path_set: HashSet<&str> = path.iter().map(String::as_str).collect();
 
@@ -250,7 +372,7 @@ pub fn compute(model: &Model, kind: &ViewKind, lens: Lens, flow: Option<&str>) -
             }
         }
         ViewKind::Context(s) => add(s.clone(), &mut shown),
-        ViewKind::Containers(_) | ViewKind::Components(_) => {
+        _ => {
             for p in &path {
                 add(p.clone(), &mut shown);
             }
@@ -321,6 +443,9 @@ pub fn compute(model: &Model, kind: &ViewKind, lens: Lens, flow: Option<&str>) -
                         status: r.status,
                         relationships: vec![r.id.clone()],
                         derived,
+                        edge_kind: default_edge_kind(),
+                        upstream: vec![],
+                        downstream: vec![],
                     },
                 );
             }
@@ -349,11 +474,11 @@ pub fn compute(model: &Model, kind: &ViewKind, lens: Lens, flow: Option<&str>) -
                 None
             };
             ViewNode {
-                element: e.clone(),
                 boundary,
                 is_boundary,
                 child_count,
                 zoom,
+                ..ViewNode::from_element(e)
             }
         })
         .collect();
@@ -401,6 +526,7 @@ pub fn compute(model: &Model, kind: &ViewKind, lens: Lens, flow: Option<&str>) -
             let n = nodes.iter().filter(|n| n.boundary.as_deref() == Some(c)).count();
             (format!("{} — components", name(c)), plural(n, "component"))
         }
+        _ => unreachable!(),
     };
 
     let flow = flow.and_then(|fid| model.flows.iter().find(|f| f.id == fid)).map(|f| {
@@ -451,6 +577,12 @@ pub fn available_views(model: &Model) -> Vec<(String, String)> {
             *kids.entry(p.as_str()).or_default() += 1;
         }
     }
+    if !model.contexts.is_empty() {
+        out.push((ViewKind::ContextMap.key(), "Context map".into()));
+        for c in &model.contexts {
+            out.push((ViewKind::Domain(c.id.clone()).key(), format!("{} — language", c.name)));
+        }
+    }
     for e in &model.elements {
         match e.kind {
             Kind::System if !e.external => {
@@ -466,6 +598,284 @@ pub fn available_views(model: &Model) -> Vec<(String, String)> {
         }
     }
     out
+}
+
+// ---------------------------------------------------------------------------
+// domain views
+// ---------------------------------------------------------------------------
+
+fn domain_crumbs() -> Vec<Crumb> {
+    vec![
+        Crumb {
+            view: "landscape".into(),
+            label: "Landscape".into(),
+        },
+        Crumb {
+            view: "contextmap".into(),
+            label: "Context map".into(),
+        },
+    ]
+}
+
+fn context_node(model: &Model, c: &BoundedContext) -> ViewNode {
+    let terms = model.terms.iter().filter(|t| t.context.as_deref() == Some(c.id.as_str())).count();
+    let elements: Vec<&str> = model
+        .elements
+        .iter()
+        .filter(|e| e.context.as_deref() == Some(c.id.as_str()))
+        .map(|e| e.name.as_str())
+        .collect();
+    ViewNode {
+        id: c.id.clone(),
+        kind: "context".into(),
+        name: c.name.clone(),
+        archetype: Some(c.subdomain.as_str().into()),
+        description: c.description.clone(),
+        technology: if elements.is_empty() { None } else { Some(elements.join(", ")) },
+        team: c.team.clone(),
+        status: Status::Existing,
+        external: false,
+        tags: vec![],
+        parent: None,
+        context: Some(c.id.clone()),
+        aliases: vec![],
+        avoid: vec![],
+        boundary: None,
+        is_boundary: false,
+        child_count: terms,
+        zoom: Some(ViewKind::Domain(c.id.clone()).key()),
+    }
+}
+
+/// Bounded contexts and the relationships between them.
+pub fn context_map(model: &Model, lens: Lens) -> View {
+    let nodes: Vec<ViewNode> = model.contexts.iter().map(|c| context_node(model, c)).collect();
+    let edges = model
+        .context_map
+        .iter()
+        .map(|r| {
+            let (mut up, mut down, mut mid) = (vec![], vec![], vec![]);
+            for p in &r.patterns {
+                match p {
+                    ContextPattern::OpenHostService | ContextPattern::PublishedLanguage => up.push(p.abbreviation().to_string()),
+                    ContextPattern::Conformist | ContextPattern::AnticorruptionLayer => down.push(p.abbreviation().to_string()),
+                    _ => mid.push(p.label()),
+                }
+            }
+            let symmetric = !r.patterns.is_empty() && r.patterns.iter().all(|p| p.symmetric());
+            if !symmetric {
+                up.insert(0, "U".into());
+                down.insert(0, "D".into());
+            }
+            let label = match (mid.is_empty(), &r.description) {
+                (false, _) => Some(mid.join(" · ")),
+                (true, Some(d)) => Some(d.clone()),
+                _ => None,
+            };
+            let mut e = ViewEdge::simple(
+                format!("{}=>{}", r.upstream, r.downstream),
+                &r.upstream,
+                &r.downstream,
+                "context-map",
+                label,
+            );
+            e.technology = if mid.is_empty() { None } else { r.description.clone() };
+            e.upstream = up;
+            e.downstream = down;
+            e
+        })
+        .collect();
+    let core = model.contexts.iter().filter(|c| c.subdomain == SubdomainType::Core).count();
+    View {
+        key: ViewKind::ContextMap.key(),
+        title: "Context map".into(),
+        subtitle: format!(
+            "{} · {} core · {} terms",
+            plural(model.contexts.len(), "bounded context"),
+            core,
+            model.terms.len()
+        ),
+        lens,
+        nodes,
+        edges,
+        breadcrumbs: domain_crumbs(),
+        parent_view: Some("landscape".into()),
+        flow: None,
+    }
+}
+
+fn term_node(model: &Model, t: &Term, external: bool) -> ViewNode {
+    let mut facts = vec![];
+    if let Some(p) = t.is_a.as_deref().and_then(|p| model.term(p)) {
+        facts.push(format!("a kind of {}", p.name));
+    }
+    ViewNode {
+        id: t.id.clone(),
+        kind: "term".into(),
+        name: t.name.clone(),
+        archetype: Some(t.kind.as_str().into()),
+        description: t.definition.clone(),
+        technology: if external {
+            t.context.as_deref().and_then(|c| model.context(c)).map(|c| c.name.clone())
+        } else if facts.is_empty() {
+            None
+        } else {
+            Some(facts.join(" · "))
+        },
+        team: None,
+        status: Status::Existing,
+        external,
+        tags: t.implemented_by.clone(),
+        parent: t.aggregate.clone(),
+        context: t.context.clone(),
+        aliases: t.aliases.clone(),
+        avoid: t.avoid.clone(),
+        boundary: None,
+        is_boundary: false,
+        child_count: 0,
+        zoom: if external {
+            t.context.clone().map(|c| ViewKind::Domain(c).key())
+        } else {
+            None
+        },
+    }
+}
+
+/// The ubiquitous language of one bounded context: its terms, grouped by
+/// aggregate, with associations, generalisations and translations to the
+/// terms of other contexts.
+pub fn domain(model: &Model, ctx: &str, lens: Lens) -> Result<View, ViewError> {
+    let c = model.context(ctx).ok_or_else(|| ViewError::UnknownContext(ctx.into()))?;
+    let local: Vec<&Term> = model.terms.iter().filter(|t| t.context.as_deref() == Some(ctx)).collect();
+    let local_ids: HashSet<&str> = local.iter().map(|t| t.id.as_str()).collect();
+    // aggregates with members become boundaries around root and members
+    let mut members: BTreeMap<&str, usize> = BTreeMap::new();
+    for t in &local {
+        if let Some(a) = t.aggregate.as_deref().filter(|a| local_ids.contains(a)) {
+            *members.entry(a).or_default() += 1;
+        }
+    }
+    let agg_box = |id: &str| format!("agg:{id}");
+    let mut nodes = vec![];
+    for t in &local {
+        if members.contains_key(t.id.as_str()) {
+            nodes.push(ViewNode {
+                id: agg_box(&t.id),
+                kind: "aggregate".into(),
+                name: format!("{} aggregate", t.name),
+                archetype: Some("aggregate".into()),
+                is_boundary: true,
+                child_count: members[t.id.as_str()] + 1,
+                ..term_node(model, t, false)
+            });
+        }
+    }
+    for t in &local {
+        let mut n = term_node(model, t, false);
+        n.boundary = if members.contains_key(t.id.as_str()) {
+            Some(agg_box(&t.id))
+        } else {
+            t.aggregate.as_deref().filter(|a| members.contains_key(a)).map(agg_box)
+        };
+        nodes.push(n);
+    }
+    let mut edges = vec![];
+    let mut outside: Vec<String> = vec![];
+    let see = |id: &str, outside: &mut Vec<String>| {
+        if !local_ids.contains(id) && model.term(id).is_some() && !outside.iter().any(|o| o == id) {
+            outside.push(id.to_string());
+        }
+    };
+    for t in &local {
+        for (i, r) in t.relations.iter().enumerate() {
+            see(&r.to, &mut outside);
+            let label = match &r.cardinality {
+                Some(card) => format!("{} {card}", r.verb),
+                None => r.verb.clone(),
+            };
+            edges.push(ViewEdge::simple(format!("{}~{i}", t.id), &t.id, &r.to, "association", Some(label)));
+        }
+        if let Some(p) = &t.is_a {
+            see(p, &mut outside);
+            edges.push(ViewEdge::simple(format!("{}^{p}", t.id), &t.id, p, "is-a", None));
+        }
+        for m in &t.maps_to {
+            // one edge per pair inside the context
+            if local_ids.contains(m.as_str()) && m.as_str() < t.id.as_str() {
+                continue;
+            }
+            see(m, &mut outside);
+            edges.push(ViewEdge::simple(
+                format!("{}<>{m}", t.id),
+                &t.id,
+                m,
+                "translation",
+                Some("translates to".into()),
+            ));
+        }
+    }
+    // terms elsewhere that refer to ours
+    for t in model.terms.iter().filter(|t| !local_ids.contains(t.id.as_str())) {
+        for (i, r) in t.relations.iter().enumerate().filter(|(_, r)| local_ids.contains(r.to.as_str())) {
+            see(&t.id, &mut outside);
+            let label = r
+                .cardinality
+                .as_ref()
+                .map(|c| format!("{} {c}", r.verb))
+                .unwrap_or_else(|| r.verb.clone());
+            edges.push(ViewEdge::simple(format!("{}~{i}", t.id), &t.id, &r.to, "association", Some(label)));
+        }
+    }
+    for o in &outside {
+        nodes.push(term_node(model, model.term(o).unwrap(), true));
+    }
+    let mut breadcrumbs = domain_crumbs();
+    breadcrumbs.push(Crumb {
+        view: ViewKind::Domain(ctx.into()).key(),
+        label: c.name.clone(),
+    });
+    Ok(View {
+        key: ViewKind::Domain(ctx.into()).key(),
+        title: format!("{} — ubiquitous language", c.name),
+        subtitle: format!("{} domain · {}", c.subdomain.as_str(), plural(local.len(), "term")),
+        lens,
+        nodes,
+        edges,
+        breadcrumbs,
+        parent_view: Some(ViewKind::ContextMap.key()),
+        flow: None,
+    })
+}
+
+/// Group the nodes of a C4 view by bounded context: nodes that sit in the
+/// same boundary and belong to a context are wrapped in a `ctx:<id>` boundary.
+pub fn group_by_context(model: &Model, view: &mut View) {
+    let mut added: Vec<ViewNode> = vec![];
+    for n in view.nodes.iter_mut() {
+        if n.is_boundary || n.kind == "person" {
+            continue;
+        }
+        let Some(c) = n.context.clone().and_then(|c| model.context(&c).cloned()) else {
+            continue;
+        };
+        let id = format!("ctx:{}:{}", n.boundary.as_deref().unwrap_or(""), c.id);
+        if !added.iter().any(|a| a.id == id) {
+            let mut b = context_node(model, &c);
+            b.id = id.clone();
+            b.is_boundary = true;
+            b.boundary = n.boundary.clone();
+            b.child_count = 0;
+            b.technology = None;
+            added.push(b);
+        }
+        added.iter_mut().find(|a| a.id == id).unwrap().child_count += 1;
+        n.boundary = Some(id);
+    }
+    // boundaries first so that they precede their children
+    let pos = view.nodes.iter().position(|n| !n.is_boundary).unwrap_or(view.nodes.len());
+    for (i, b) in added.into_iter().enumerate() {
+        view.nodes.insert(pos + i, b);
+    }
 }
 
 #[cfg(test)]
@@ -515,21 +925,21 @@ mod tests {
             vec![p("customer", "shop"), p("shop", "stripe"), p("shop", "mailer")]
         );
         assert!(v.edges[0].derived);
-        let shop = v.nodes.iter().find(|n| n.element.id == "shop").unwrap();
+        let shop = v.nodes.iter().find(|n| n.id == "shop").unwrap();
         assert_eq!(shop.zoom.as_deref(), Some("containers:shop"));
     }
 
     #[test]
     fn lens_hides_proposed() {
         let v = compute(&shop(), &ViewKind::Landscape, Lens::Current, None).unwrap();
-        assert!(v.nodes.iter().all(|n| n.element.id != "mailer"));
+        assert!(v.nodes.iter().all(|n| n.id != "mailer"));
         assert_eq!(v.edges.len(), 2);
     }
 
     #[test]
     fn container_view() {
         let v = compute(&shop(), &ViewKind::Containers("shop".into()), Lens::All, None).unwrap();
-        let ids: Vec<&str> = v.nodes.iter().map(|n| n.element.id.as_str()).collect();
+        let ids: Vec<&str> = v.nodes.iter().map(|n| n.id.as_str()).collect();
         assert_eq!(ids, vec!["shop", "web", "orders", "db", "customer", "stripe", "mailer"]);
         assert!(v.nodes[0].is_boundary);
         assert_eq!(v.nodes[1].boundary.as_deref(), Some("shop"));
@@ -542,12 +952,12 @@ mod tests {
     #[test]
     fn component_view() {
         let v = compute(&shop(), &ViewKind::Components("orders".into()), Lens::All, Some("checkout")).unwrap();
-        let ids: Vec<&str> = v.nodes.iter().map(|n| n.element.id.as_str()).collect();
+        let ids: Vec<&str> = v.nodes.iter().map(|n| n.id.as_str()).collect();
         // Path boundaries, components, then related neighbours.
         assert_eq!(&ids[..4], &["shop", "orders", "checkout", "repo"]);
         assert!(ids.contains(&"web") && ids.contains(&"db") && ids.contains(&"stripe"));
         assert!(!ids.contains(&"customer"));
-        let web = v.nodes.iter().find(|n| n.element.id == "web").unwrap();
+        let web = v.nodes.iter().find(|n| n.id == "web").unwrap();
         assert_eq!(web.boundary.as_deref(), Some("shop"));
         // The orders->mailer relationship touches the boundary itself.
         assert!(edge_pairs(&v).contains(&p("orders", "mailer")));
@@ -561,6 +971,39 @@ mod tests {
         let v = compute(&shop(), &ViewKind::Context("shop".into()), Lens::All, None).unwrap();
         assert_eq!(v.nodes.len(), 4);
         assert!(compute(&shop(), &ViewKind::Context("web".into()), Lens::All, None).is_err());
+    }
+
+    #[test]
+    fn domain_views() {
+        let ops = parse_ops(
+            r#"[
+          {"op":"context","name":"Sales","type":"core"},
+          {"op":"context","name":"Billing"},
+          {"op":"mapContexts","upstream":"sales","downstream":"billing","patterns":["open-host-service","conformist"]},
+          {"op":"define","name":"Order","context":"sales","kind":"aggregate"},
+          {"op":"define","name":"Order Line","context":"sales","kind":"entity","aggregate":"order"},
+          {"op":"relateTerms","from":"order","verb":"contains","to":"order line","cardinality":"1..*"},
+          {"op":"define","name":"Invoice","context":"billing","kind":"aggregate"},
+          {"op":"relateTerms","from":"invoice","verb":"bills","to":"sales.order"},
+          {"op":"update","target":"orders","set":{"context":"sales"}}
+        ]"#,
+        );
+        let m = apply_all(&shop(), &ops.unwrap()).map_err(|(i, e)| format!("{i}: {e}")).unwrap().0;
+        let cm = compute(&m, &ViewKind::ContextMap, Lens::All, None).unwrap();
+        assert_eq!(cm.nodes.len(), 2);
+        assert_eq!(cm.edges[0].upstream, vec!["U", "OHS"]);
+        assert_eq!(cm.edges[0].downstream, vec!["D", "CF"]);
+        let d = compute(&m, &ViewKind::parse("domain:sales").unwrap(), Lens::All, None).unwrap();
+        let ids: Vec<&str> = d.nodes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(ids, vec!["agg:sales.order", "sales.order", "sales.order-line", "billing.invoice"]);
+        assert_eq!(d.nodes[2].boundary.as_deref(), Some("agg:sales.order"));
+        assert!(d.nodes[3].external);
+        assert_eq!(d.edges.len(), 2);
+        let mut v = compute(&m, &ViewKind::Containers("shop".into()), Lens::All, None).unwrap();
+        group_by_context(&m, &mut v);
+        let orders = v.nodes.iter().find(|n| n.id == "orders").unwrap();
+        assert_eq!(orders.boundary.as_deref(), Some("ctx:shop:sales"));
+        assert!(available_views(&m).iter().any(|(k, _)| k == "domain:billing"));
     }
 
     #[test]

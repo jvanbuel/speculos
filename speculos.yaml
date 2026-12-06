@@ -25,12 +25,14 @@ elements:
     name: speculos CLI
     type: cli
     technology: Rust, clap
+    context: agents
     description: 'Commands for people and agents: show, add, relate, apply, say, lint, export'
   - id: server
     kind: container
     name: speculos server
     type: service
     technology: Rust, axum, tokio
+    context: modelling
     description: 'Owns the live session: applies operations, keeps undo history, watches the model file, interprets the transcript and pushes updates to every client'
     children:
     - id: server-api
@@ -50,6 +52,7 @@ elements:
       name: Session
       type: store
       technology: Rust
+      context: conversation
       description: Current model, undo/redo, transcript, suggestion queue and settings
     - id: server-watch
       kind: component
@@ -62,12 +65,14 @@ elements:
       name: LLM interpreter
       type: adapter
       technology: reqwest
+      context: conversation
       description: Batches the conversation, asks a local model for operations and validates them
   - id: core
     kind: container
     name: speculos-core
     type: library
     technology: Rust
+    context: modelling
     description: 'Deterministic heart: metamodel, operations, name resolution, views with roll-up, lint, exports and the rule-based voice interpreter'
     children:
     - id: core-model
@@ -111,6 +116,7 @@ elements:
       name: Rule interpreter
       type: module
       technology: Rust
+      context: conversation
       description: Deterministic grammar that turns utterances into operations or navigation
     - id: core-export
       kind: component
@@ -118,11 +124,24 @@ elements:
       type: module
       technology: Rust
       description: Outline for agents, Mermaid C4 and Structurizr DSL
+    - id: core-domain
+      kind: component
+      name: Domain
+      type: module
+      technology: Rust
+      description: 'Bounded contexts, the context map and the ubiquitous language: define, relate and translate terms'
+    - id: core-owl
+      kind: component
+      name: OWL
+      type: adapter
+      technology: Rust, oxttl
+      description: Exports the ubiquitous language as OWL/SKOS Turtle, one ontology per bounded context, and imports ontologies as terms
   - id: web
     kind: container
     name: Web app
     type: webapp
     technology: React, TypeScript, ELK
+    context: visualization
     description: Lays out and renders views, lets people inspect and edit, captures microphones and shows live captions and suggestions
     children:
     - id: web-canvas
@@ -148,12 +167,21 @@ elements:
       name: Voice panel
       type: ui
       technology: React, AudioWorklet
+      context: conversation
       description: Joins a session with a microphone, shows captions and the suggestion queue
+    - id: web-language
+      kind: component
+      name: Language panel
+      type: ui
+      technology: React
+      context: modelling
+      description: 'Glossary per bounded context: search, define and edit terms'
   - id: voice
     kind: container
     name: Voice service
     type: service
     technology: Python, sherpa-onnx
+    context: speech
     description: 'Local speech pipeline: voice activity detection, transcription and speaker identification for many concurrent audio sources'
     children:
     - id: voice-ws
@@ -191,18 +219,21 @@ elements:
     name: Model file
     type: file
     technology: YAML
+    context: modelling
     description: 'speculos.yaml: the architecture model, nested, reviewable in pull requests'
   - id: transcript
     kind: container
     name: Transcript log
     type: file
     technology: JSON Lines
+    context: conversation
     description: '.speculos/transcript.jsonl: everything that was said, by whom'
   - id: skill
     kind: container
     name: Agent skill
     type: file
     technology: Markdown (SKILL.md)
+    context: agents
     description: Teaches agents the metamodel and the CLI workflow
 - id: agent
   kind: system
@@ -377,6 +408,22 @@ relationships:
 - from: web-voice
   to: web-inspector
   label: Shows suggestions next to the model
+- from: core-ops
+  to: core-domain
+  label: Applies domain operations
+- from: core-owl
+  to: core-model
+  label: Maps terms to classes
+- from: core-lint
+  to: core-domain
+  label: Checks the language
+- from: web-language
+  to: server-api
+  label: Defines terms
+  technology: HTTP/JSON
+- from: cli
+  to: core-owl
+  label: Exports and imports ontologies
 flows:
 - id: voice-to-diagram
   name: Voice to diagram
@@ -455,3 +502,372 @@ flows:
   - from: server-hub
     to: web-canvas
     label: Updates every open browser
+contexts:
+- id: modelling
+  name: Architecture Modelling
+  type: core
+  description: 'The typed C4 model and its rules: what can be said about an architecture, how it changes, and how it is viewed and checked'
+  terms:
+  - name: Model
+    kind: aggregate
+    definition: 'The typed description of an architecture: elements, relationships, flows and the domain language. Lives in speculos.yaml; every change to it is an operation.'
+    aliases:
+    - Architecture model
+    avoid:
+    - diagram
+    relations:
+    - verb: has
+      to: modelling.element
+      cardinality: 0..*
+    - verb: contains
+      to: modelling.relationship
+      cardinality: 0..*
+    - verb: has
+      to: modelling.bounded-context
+      cardinality: 0..*
+    mapsTo:
+    - agents.outline
+    implementedBy:
+    - core-model
+    - model-file
+  - name: Element
+    kind: entity
+    definition: A person, software system, container or component of the C4 model.
+    avoid:
+    - box
+    - node
+    aggregate: modelling.model
+    relations:
+    - verb: has
+      to: modelling.archetype
+      cardinality: '1'
+    - verb: has
+      to: modelling.status
+      cardinality: '1'
+    implementedBy:
+    - core-model
+  - name: Archetype
+    kind: value-object
+    definition: The type of a container or component (service, database, queue, ...) that decides its shape and icon.
+    aliases:
+    - Type
+    mapsTo:
+    - visualization.shape
+  - name: Relationship
+    kind: entity
+    definition: A directed dependency between two elements with a label, technology and interaction style; modelled once, at the most detailed level known.
+    avoid:
+    - arrow
+    - line
+    - edge
+    aggregate: modelling.model
+    relations:
+    - verb: refers to
+      to: modelling.element
+      cardinality: '1'
+  - name: Status
+    kind: value-object
+    definition: 'Lifecycle of an element or relationship: existing, proposed, deprecated or removed.'
+  - name: Flow
+    kind: entity
+    definition: An ordered walk over relationships that tells one use case.
+    aliases:
+    - Dynamic view
+    aggregate: modelling.model
+    relations:
+    - verb: has
+      to: modelling.relationship
+      cardinality: 1..*
+  - name: Operation
+    kind: command
+    definition: An atomic, validated change to the model, such as add, relate or define. Agents, the CLI, the web app and voice all speak operations.
+    aliases:
+    - Op
+    relations:
+    - verb: produces
+      to: modelling.model-changed
+    mapsTo:
+    - agents.batch
+    implementedBy:
+    - core-ops
+  - name: Model Changed
+    kind: domain-event
+    definition: 'The model now differs: published to every connected browser and written to speculos.yaml.'
+    implementedBy:
+    - server-hub
+  - name: View
+    kind: read-model
+    definition: A query over the model (landscape, context, containers, components, context map, language) that is computed, never drawn by hand.
+    avoid:
+    - diagram
+    relations:
+    - verb: is computed from
+      to: modelling.model
+      cardinality: '1'
+    mapsTo:
+    - visualization.diagram
+    implementedBy:
+    - core-view
+  - name: Lens
+    kind: value-object
+    definition: 'Which lifecycle states a view shows: all, as-is or to-be.'
+  - name: Roll-up
+    kind: policy
+    definition: A relationship between two elements also shows between their ancestors in every higher view, merged and counted.
+  - name: Lint Issue
+    kind: read-model
+    definition: A problem that makes the model less trustworthy as a shared reference, such as an orphan or a word the team agreed to avoid.
+    relations:
+    - verb: refers to
+      to: modelling.element
+      cardinality: '1'
+    implementedBy:
+    - core-lint
+  - name: Bounded Context
+    kind: entity
+    definition: The boundary within which a model and its ubiquitous language apply consistently.
+    aggregate: modelling.model
+    relations:
+    - verb: has
+      to: modelling.term
+      cardinality: 0..*
+    implementedBy:
+    - core-domain
+  - name: Term
+    kind: entity
+    definition: A word of the ubiquitous language of one bounded context, with its definition, aliases, words to avoid and relations.
+    aliases:
+    - Concept
+    aggregate: modelling.model
+    implementedBy:
+    - core-domain
+    - core-owl
+  - name: Context Map
+    kind: read-model
+    definition: 'How bounded contexts relate: who is upstream, and which patterns (open host service, conformist, anticorruption layer, ...) govern the translation.'
+- id: conversation
+  name: Conversation
+  type: core
+  description: Turning what people say in a design session into reviewed changes to the model
+  terms:
+  - name: Session
+    kind: aggregate
+    definition: 'One live design discussion around a model: its transcript, the suggestions made from it, and undo history.'
+    relations:
+    - verb: has
+      to: conversation.utterance
+      cardinality: 0..*
+    - verb: has
+      to: conversation.suggestion
+      cardinality: 0..*
+    implementedBy:
+    - server-session
+  - name: Utterance
+    kind: entity
+    definition: What one speaker said in one breath, as text.
+    aliases:
+    - Segment
+    avoid:
+    - message
+    aggregate: conversation.session
+    relations:
+    - verb: is placed by
+      to: conversation.participant
+      cardinality: '1'
+    mapsTo:
+    - speech.transcription
+    implementedBy:
+    - transcript
+  - name: Participant
+    kind: role
+    definition: A person taking part in a session, by name; the speaker of utterances.
+    aliases:
+    - Speaker
+    mapsTo:
+    - speech.speaker
+  - name: Transcript
+    kind: read-model
+    definition: All utterances of a session, in order, with speakers.
+    relations:
+    - verb: contains
+      to: conversation.utterance
+    implementedBy:
+    - transcript
+  - name: Interpretation
+    definition: 'What an utterance means for the model: operations, a navigation, or an undo. Rule-based by default, deterministic.'
+  - name: Suggestion
+    kind: entity
+    definition: An interpretation waiting for people to apply or dismiss it; already validated against the model.
+    avoid:
+    - proposal
+    aggregate: conversation.session
+    relations:
+    - verb: holds
+      to: conversation.interpretation
+      cardinality: '1'
+  - name: Interpret Utterance
+    kind: command
+    definition: Turn a new utterance into suggestions, by rules, a local LLM, or both.
+    relations:
+    - verb: produces
+      to: conversation.suggestion
+    implementedBy:
+    - core-interpret
+    - server-llm
+  - name: Suggestion Applied
+    kind: domain-event
+    definition: A suggestion became operations on the model.
+  - name: Auto-apply
+    kind: policy
+    definition: Whenever a suggestion is made and auto-apply is on, apply it at once.
+  - name: Shared View
+    kind: value-object
+    definition: The view participants are looking at; gives context to what they say ("add a cache" here, new terms in this language).
+- id: speech
+  name: Speech Recognition
+  type: generic
+  description: Local speech-to-text and telling voices apart; a solved problem we reuse (sherpa-onnx)
+  terms:
+  - name: Audio Source
+    kind: entity
+    definition: 'One stream of audio: a personal microphone (one known speaker) or a room microphone (anyone).'
+    aliases:
+    - Source
+    relations:
+    - verb: produces
+      to: speech.speech-segment
+    implementedBy:
+    - voice-ws
+  - name: Speech Segment
+    kind: value-object
+    definition: A stretch of audio between silences, found by voice activity detection.
+    implementedBy:
+    - voice-vad
+  - name: Recognition
+    kind: service
+    definition: Speech-to-text of one speech segment by a local model (Moonshine, Whisper or Parakeet).
+    relations:
+    - verb: produces
+      to: speech.transcription
+      cardinality: '1'
+    implementedBy:
+    - voice-asr
+  - name: Speaker
+    kind: entity
+    definition: A cluster of voice embeddings that sound like one person; named by enrollment or numbered.
+    aliases:
+    - Voice
+    relations:
+    - verb: has
+      to: speech.voice-embedding
+      cardinality: 1..*
+    mapsTo:
+    - conversation.participant
+    implementedBy:
+    - voice-speakers
+  - name: Voice Embedding
+    kind: value-object
+    definition: A vector that characterises how someone sounds, compared by cosine similarity.
+  - name: Enrollment
+    kind: command
+    definition: Learning a named speaker's voice from their personal microphone, so a room microphone recognises them later.
+    relations:
+    - verb: creates
+      to: speech.speaker
+      cardinality: '1'
+  - name: Transcription
+    kind: domain-event
+    definition: Recognised text with its speaker and source, forwarded to the server.
+    mapsTo:
+    - conversation.utterance
+    implementedBy:
+    - voice-forward
+- id: visualization
+  name: Visualization
+  description: Laying out and drawing views so that people build a stable mental map
+  terms:
+  - name: Diagram
+    kind: read-model
+    definition: 'A view laid out and drawn: shapes by archetype, nested boundaries, orthogonal edges.'
+    relations:
+    - verb: contains
+      to: visualization.shape
+      cardinality: 0..*
+    - verb: has
+      to: visualization.boundary
+      cardinality: 0..*
+    mapsTo:
+    - modelling.view
+    implementedBy:
+    - web-canvas
+  - name: Shape
+    kind: value-object
+    definition: 'How a node is drawn, chosen by its archetype or term kind: cylinder, pipe, browser window, sticky note.'
+    mapsTo:
+    - modelling.archetype
+  - name: Layout
+    kind: service
+    definition: Deterministic placement of shapes and routing of edges (ELK layered), so the same model always gives the same picture.
+    implementedBy:
+    - web-layout
+  - name: Boundary
+    kind: value-object
+    definition: An open frame drawn around the children of an expanded element, a bounded context or an aggregate.
+  - name: Flow Playback
+    kind: policy
+    definition: Highlight the steps of a flow one by one on whatever view is open.
+- id: agents
+  name: Agent Integration
+  description: Letting coding agents read and write the model through the CLI and a skill
+  terms:
+  - name: Agent
+    kind: role
+    definition: A coding agent that documents a codebase or turns a meeting into model changes.
+    relations:
+    - verb: issues
+      to: agents.batch
+    - verb: reads
+      to: agents.outline
+  - name: Skill
+    definition: Instructions that teach an agent the metamodel and the CLI workflow.
+    implementedBy:
+    - skill
+  - name: Outline
+    kind: read-model
+    definition: 'The model as compact text with ids: what an agent reads before it proposes changes.'
+    mapsTo:
+    - modelling.model
+  - name: Batch
+    kind: command
+    definition: A list of operations applied atomically with speculos apply.
+    avoid:
+    - script
+    mapsTo:
+    - modelling.operation
+    implementedBy:
+    - cli
+contextMap:
+- upstream: modelling
+  downstream: conversation
+  patterns:
+  - open-host-service
+  - published-language
+  - conformist
+- upstream: speech
+  downstream: conversation
+  patterns:
+  - customer-supplier
+  - anticorruption-layer
+- upstream: modelling
+  downstream: visualization
+  patterns:
+  - open-host-service
+  - published-language
+  description: Views and the model as JSON
+- upstream: modelling
+  downstream: agents
+  patterns:
+  - open-host-service
+  - published-language
+  - conformist
+  description: JSON operations and the outline

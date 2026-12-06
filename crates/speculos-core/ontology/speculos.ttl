@@ -1,0 +1,111 @@
+# The speculos vocabulary: domain-driven design concepts used by
+# `speculos export owl`. Every term of a ubiquitous language becomes an
+# owl:Class that is a subclass of one of the tactical classes below; every
+# bounded context becomes an ontology of its own.
+
+@prefix rdf:     <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:    <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:     <http://www.w3.org/2002/07/owl#> .
+@prefix xsd:     <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos:    <http://www.w3.org/2004/02/skos/core#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix spec:    <urn:speculos:vocabulary#> .
+
+<urn:speculos:vocabulary> a owl:Ontology ;
+    rdfs:label "speculos vocabulary"@en ;
+    rdfs:comment "Domain-driven design and C4 concepts for architecture models written with speculos."@en .
+
+# ---- tactical design: what kind of thing a term names --------------------
+
+spec:DomainConcept a owl:Class ;
+    rdfs:label "Domain concept"@en ;
+    skos:definition "A concept of the ubiquitous language of a bounded context."@en .
+spec:Entity a owl:Class ; rdfs:subClassOf spec:DomainConcept ;
+    rdfs:label "Entity"@en ;
+    skos:definition "Something with an identity that runs through time and changes of state."@en .
+spec:Aggregate a owl:Class ; rdfs:subClassOf spec:Entity ;
+    rdfs:label "Aggregate"@en ;
+    skos:definition "A cluster of entities and value objects with one root, changed as a unit and kept consistent by its own invariants."@en .
+spec:ValueObject a owl:Class ; rdfs:subClassOf spec:DomainConcept ;
+    rdfs:label "Value object"@en ;
+    skos:definition "A descriptive concept without identity, defined by its attributes and immutable."@en .
+spec:DomainEvent a owl:Class ; rdfs:subClassOf spec:DomainConcept ;
+    rdfs:label "Domain event"@en ;
+    skos:definition "Something that happened that domain experts care about, named in the past tense."@en .
+spec:Command a owl:Class ; rdfs:subClassOf spec:DomainConcept ;
+    rdfs:label "Command"@en ;
+    skos:definition "An intention to change the state of the domain."@en .
+spec:Policy a owl:Class ; rdfs:subClassOf spec:DomainConcept ;
+    rdfs:label "Policy"@en ;
+    skos:definition "A business rule that reacts to events: whenever this happens, do that."@en .
+spec:DomainService a owl:Class ; rdfs:subClassOf spec:DomainConcept ;
+    rdfs:label "Domain service"@en ;
+    skos:definition "A domain operation that does not naturally belong to an entity or value object."@en .
+spec:ReadModel a owl:Class ; rdfs:subClassOf spec:DomainConcept ;
+    rdfs:label "Read model"@en ;
+    skos:definition "Information shaped for a decision or a screen; a projection of events."@en .
+spec:Role a owl:Class ; rdfs:subClassOf spec:DomainConcept ;
+    rdfs:label "Role"@en ;
+    skos:definition "A person or actor taking part in the domain."@en .
+
+# ---- strategic design: bounded contexts and the context map --------------
+
+spec:BoundedContext a owl:Class ;
+    rdfs:label "Bounded context"@en ;
+    skos:definition "The boundary within which a model and its ubiquitous language apply consistently."@en .
+spec:SubdomainType a owl:Class ; rdfs:label "Subdomain type"@en ;
+    owl:oneOf ( spec:Core spec:Supporting spec:Generic ) .
+spec:Core a spec:SubdomainType ; rdfs:label "Core domain"@en .
+spec:Supporting a spec:SubdomainType ; rdfs:label "Supporting subdomain"@en .
+spec:Generic a spec:SubdomainType ; rdfs:label "Generic subdomain"@en .
+
+spec:ContextRelationship a owl:Class ;
+    rdfs:label "Context relationship"@en ;
+    skos:definition "A relationship between two bounded contexts on the context map."@en .
+spec:ContextPattern a owl:Class ; rdfs:label "Context-map pattern"@en .
+spec:Partnership a spec:ContextPattern ; rdfs:label "Partnership"@en ; skos:notation "P" .
+spec:SharedKernel a spec:ContextPattern ; rdfs:label "Shared kernel"@en ; skos:notation "SK" .
+spec:CustomerSupplier a spec:ContextPattern ; rdfs:label "Customer/supplier"@en ; skos:notation "C/S" .
+spec:Conformist a spec:ContextPattern ; rdfs:label "Conformist"@en ; skos:notation "CF" .
+spec:AnticorruptionLayer a spec:ContextPattern ; rdfs:label "Anticorruption layer"@en ; skos:notation "ACL" .
+spec:OpenHostService a spec:ContextPattern ; rdfs:label "Open host service"@en ; skos:notation "OHS" .
+spec:PublishedLanguage a spec:ContextPattern ; rdfs:label "Published language"@en ; skos:notation "PL" .
+spec:SeparateWays a spec:ContextPattern ; rdfs:label "Separate ways"@en ; skos:notation "SW" .
+
+spec:subdomainType a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:domain spec:BoundedContext ; rdfs:range spec:SubdomainType .
+spec:upstream a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:domain spec:ContextRelationship ; rdfs:range spec:BoundedContext .
+spec:downstream a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:domain spec:ContextRelationship ; rdfs:range spec:BoundedContext .
+spec:pattern a owl:ObjectProperty ;
+    rdfs:domain spec:ContextRelationship ; rdfs:range spec:ContextPattern .
+spec:boundedContext a owl:ObjectProperty ;
+    rdfs:label "in bounded context"@en ; rdfs:range spec:BoundedContext .
+
+# ---- annotations on terms ------------------------------------------------
+
+spec:avoidLabel a owl:AnnotationProperty ; rdfs:subPropertyOf skos:hiddenLabel ;
+    rdfs:label "avoid"@en ;
+    rdfs:comment "A word the team agreed not to use for this concept. Recognised by search, flagged by `speculos lint`."@en .
+spec:term a owl:AnnotationProperty ;
+    rdfs:label "speculos id"@en .
+spec:partOfAggregate a owl:AnnotationProperty ;
+    rdfs:label "part of aggregate"@en .
+spec:implementedBy a owl:AnnotationProperty ;
+    rdfs:label "implemented by"@en ;
+    rdfs:comment "An element of the architecture (container, component) that implements the concept."@en .
+spec:verb a owl:AnnotationProperty ; rdfs:label "verb"@en .
+spec:cardinality a owl:AnnotationProperty ; rdfs:label "cardinality"@en .
+spec:team a owl:AnnotationProperty ; rdfs:label "team"@en .
+
+# ---- the architecture (C4) -----------------------------------------------
+
+spec:Element a owl:Class ; rdfs:label "Architecture element"@en .
+spec:Person a owl:Class ; rdfs:subClassOf spec:Element ; rdfs:label "Person"@en .
+spec:SoftwareSystem a owl:Class ; rdfs:subClassOf spec:Element ; rdfs:label "Software system"@en .
+spec:Container a owl:Class ; rdfs:subClassOf spec:Element ; rdfs:label "Container"@en .
+spec:Component a owl:Class ; rdfs:subClassOf spec:Element ; rdfs:label "Component"@en .
+spec:partOf a owl:ObjectProperty ; rdfs:domain spec:Element ; rdfs:range spec:Element .
+spec:archetype a owl:DatatypeProperty ; rdfs:domain spec:Element ; rdfs:range xsd:string .
+spec:technology a owl:DatatypeProperty ; rdfs:domain spec:Element ; rdfs:range xsd:string .
