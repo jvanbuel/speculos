@@ -243,3 +243,26 @@ textarea { resize: vertical; }
 .row3 { display: grid; grid-template-columns: 1fr 70px; gap: 6px; }
 .lex { border-bottom: 1.5px dotted; cursor: help; }
 .lex.avoid { color: #fca5a5; border-bottom: 1.5px solid #f87171; text-decoration: line-through; text-decoration-color: rgba(248,113,113,.6); }
+
+/* Git history */
+fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
+.history .commit { display: block; padding: 8px 10px; border-radius: 8px; cursor: pointer; border: 1px solid transparent; }
+.history .commit:hover { background: rgba(255, 255, 255, 0.04); }
+.history .commit.on { border-color: #a78bfa; background: rgba(167, 139, 250, 0.08); }
+.history .subject { font-size: 13px; color: #e2e8f0; }
+.history .meta { font-size: 11px; color: #7c8aa5; margin-top: 2px; }
+.history .small { font-size: 12px; }
+.diff { margin: 4px 0 12px 10px; padding-left: 10px; border-left: 1px solid #26314a; }
+.diff-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #7c8aa5; margin: 8px 0 2px; }
+.diff-row { font-size: 12.5px; padding: 1px 0; cursor: pointer; }
+.diff-row b { display: inline-block; width: 12px; }
+.diff-row.added b { color: #4ade80; }
+.diff-row.changed b { color: #fbbf24; }
+.diff-row.removed { color: #7c8aa5; text-decoration: line-through; cursor: default; }
+.mark-added { filter: drop-shadow(0 0 5px #4ade80) drop-shadow(0 0 2px #4ade80); }
+.mark-changed { filter: drop-shadow(0 0 5px #fbbf24) drop-shadow(0 0 2px #fbbf24); }
+.rev-banner { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; align-items: center;
+  background: #1a1433; border: 1px solid #a78bfa; color: #e2e8f0; padding: 6px 8px 6px 14px; border-radius: 10px; font-size: 13px; z-index: 5; }
+.rev-banner .mark { font-size: 11px; padding: 1px 6px; border-radius: 6px; }
+.rev-banner .mark.added { color: #4ade80; border: 1px solid #4ade80; }
+.rev-banner .mark.changed { color: #fbbf24; border: 1px solid #fbbf24; }

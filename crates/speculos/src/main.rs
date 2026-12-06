@@ -4,6 +4,7 @@
 //! on the same model file the operations are sent to it (so every open
 //! browser updates live); otherwise the file is edited directly.
 
+mod git;
 mod llm;
 mod server;
 mod state;
@@ -71,6 +72,17 @@ enum Cmd {
         /// Apply voice suggestions without review
         #[arg(long)]
         auto_apply: bool,
+        /// Serve the model from a remote git repository: clone it, then commit
+        /// and push every edit and pull remote changes. `--file` is then the
+        /// path inside the repository (default speculos.yaml).
+        #[arg(long)]
+        repo: Option<String>,
+        /// Branch to clone with --repo (default: the remote's default branch)
+        #[arg(long, requires = "repo")]
+        branch: Option<String>,
+        /// Where to keep the clone (default: ~/.cache/speculos/<repo>)
+        #[arg(long, requires = "repo")]
+        checkout: Option<PathBuf>,
     },
     /// Print the model as an outline (the best way for an agent to read it)
     Show {
@@ -507,7 +519,23 @@ async fn run() -> Result<()> {
             web_dir,
             interpreter,
             auto_apply,
+            repo,
+            branch,
+            checkout,
         } => {
+            let file = match &repo {
+                Some(url) => {
+                    let dir = checkout.unwrap_or_else(|| git::default_checkout(url));
+                    eprintln!("checking out {url} in {}", dir.display());
+                    git::checkout(url, branch.as_deref(), &dir)?;
+                    let inner = ctx.g.file.clone().unwrap_or_else(|| PathBuf::from(workspace::DEFAULT_FILE));
+                    if inner.is_absolute() {
+                        bail!("with --repo, --file is a path inside the repository");
+                    }
+                    dir.join(inner)
+                }
+                None => ctx.file.clone(),
+            };
             let settings = state::Settings {
                 interpreter: serde_json::from_value(json!(interpreter))
                     .map_err(|_| anyhow!("--interpreter must be off, rules, llm or hybrid"))?,
@@ -515,11 +543,12 @@ async fn run() -> Result<()> {
                 ..Default::default()
             };
             server::serve(server::ServeOptions {
-                file: ctx.file.clone(),
+                file,
                 host,
                 port,
                 web_dir,
                 settings,
+                remote: repo,
             })
             .await?;
         }

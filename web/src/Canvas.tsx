@@ -18,6 +18,8 @@ interface Props {
   selected: string | null;
   flow?: FlowHighlight[];
   flowStep: number;
+  /** Outline nodes changed in the git revision being viewed. */
+  marks?: Record<string, 'added' | 'changed'>;
   onSelect: (id: string | null) => void;
   onZoom: (view: string) => void;
 }
@@ -501,7 +503,7 @@ function EdgeShape({ e, state, step }: { e: PlacedEdge; state: 'normal' | 'hi' |
   );
 }
 
-export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, layoutKey, viewKey, paint, selected, flow, flowStep, onSelect, onZoom }, ref) {
+export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, layoutKey, viewKey, paint, selected, flow, flowStep, marks, onSelect, onZoom }, ref) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [t, setT] = useState<Transform>({ x: 0, y: 0, k: 1 });
   const [animating, setAnimating] = useState(false);
@@ -700,7 +702,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, 
         {layout?.nodes
           .filter((p) => !p.node.isBoundary)
           .map((p) => (
-            <g key={p.node.id} onPointerEnter={() => setHover(p.node.id)} onPointerLeave={() => setHover((h) => (h === p.node.id ? null : h))}>
+            <g key={p.node.id} className={marks?.[p.node.id] ? `mark-${marks[p.node.id]}` : undefined} onPointerEnter={() => setHover(p.node.id)} onPointerLeave={() => setHover((h) => (h === p.node.id ? null : h))}>
               <NodeShape
                 p={p}
                 color={accent(p.node, paint)}

@@ -67,6 +67,12 @@ elements:
       technology: reqwest
       context: conversation
       description: Batches the conversation, asks a local model for operations and validates them
+    - id: server-git
+      kind: component
+      name: Git adapter
+      type: adapter
+      technology: git CLI
+      description: Reads the history of the model file; in remote mode commits, pulls and pushes it
   - id: core
     kind: container
     name: speculos-core
@@ -136,6 +142,12 @@ elements:
       type: adapter
       technology: Rust, oxttl
       description: Exports the ubiquitous language as OWL/SKOS Turtle, one ontology per bounded context, and imports ontologies as terms
+    - id: core-diff
+      kind: component
+      name: Model diff
+      type: module
+      technology: Rust
+      description: 'Compares two models: added, removed and changed elements, relationships, flows, contexts and terms'
   - id: web
     kind: container
     name: Web app
@@ -176,6 +188,12 @@ elements:
       technology: React
       context: modelling
       description: 'Glossary per bounded context: search, define and edit terms'
+    - id: web-history
+      kind: component
+      name: History panel
+      type: ui
+      technology: React
+      description: 'Git history of the model: open a past commit read-only and see what changed'
   - id: voice
     kind: container
     name: Voice service
@@ -424,6 +442,22 @@ relationships:
 - from: cli
   to: core-owl
   label: Exports and imports ontologies
+- from: server-api
+  to: server-git
+  label: Reads revisions
+  technology: Rust
+- from: server-api
+  to: core-diff
+  label: Compares revisions
+  technology: Rust crate
+- from: server-git
+  to: git
+  label: Reads history; commits, pulls and pushes in remote mode
+  technology: git CLI
+- from: web-history
+  to: server-api
+  label: Fetches history and diffs
+  technology: JSON/HTTP
 flows:
 - id: voice-to-diagram
   name: Voice to diagram

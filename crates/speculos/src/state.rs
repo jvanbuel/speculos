@@ -121,6 +121,10 @@ pub struct Session {
     pub llm_pending: Vec<Segment>,
     next_id: u64,
     pub tx: broadcast::Sender<String>,
+    /// In remote mode: receives the change summaries of every save, to commit.
+    pub saved: Option<tokio::sync::mpsc::UnboundedSender<Vec<String>>>,
+    /// Remote repository URL in remote mode.
+    pub remote: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -154,6 +158,8 @@ impl Session {
             llm_pending: vec![],
             next_id,
             tx,
+            saved: None,
+            remote: None,
         }
     }
 
@@ -205,6 +211,9 @@ impl Session {
     fn persist_and_broadcast(&mut self, source: &str, changes: &[String]) -> anyhow::Result<()> {
         self.version += 1;
         self.last_written = workspace::save(&self.file, &self.model)?;
+        if let Some(tx) = &self.saved {
+            let _ = tx.send(changes.to_vec());
+        }
         self.send(self.model_message(source, changes));
         Ok(())
     }

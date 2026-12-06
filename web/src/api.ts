@@ -7,8 +7,14 @@ async function json<T>(r: Response): Promise<T> {
 }
 
 export const api = {
-  view: (view: string, lens: Lens, flow?: string, group?: string) =>
-    fetch(`/api/view?view=${encodeURIComponent(view)}&lens=${lens}${flow ? `&flow=${encodeURIComponent(flow)}` : ''}${group ? `&group=${group}` : ''}`).then(json<View>),
+  view: (view: string, lens: Lens, flow?: string, group?: string, rev?: string) =>
+    fetch(
+      `/api/view?view=${encodeURIComponent(view)}&lens=${lens}${flow ? `&flow=${encodeURIComponent(flow)}` : ''}${group ? `&group=${group}` : ''}${rev ? `&rev=${rev}` : ''}`,
+    ).then(json<View>),
+  info: () => fetch('/api/info').then(json<{ file: string; remote?: string | null }>),
+  gitLog: () => fetch('/api/git/log').then(json<Commit[]>),
+  gitModel: (rev: string) => fetch(`/api/git/model?rev=${encodeURIComponent(rev)}`).then(json<{ model: import('./types').Model; lint: import('./types').Issue[] }>),
+  gitDiff: (q: { rev?: string; from?: string; to?: string }) => fetch(`/api/git/diff?${new URLSearchParams(q as Record<string, string>)}`).then(json<Diff>),
   ops: (ops: unknown[], source = 'web') =>
     fetch('/api/ops', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops, source }) }).then(
       json<{ changes: string[] }>,
@@ -28,6 +34,36 @@ export const api = {
     fetch(`/api/export?format=${format}${view ? `&view=${encodeURIComponent(view)}` : ''}`).then((r) => r.text()),
 };
 
+export interface Commit {
+  rev: string;
+  short: string;
+  author: string;
+  date: string;
+  subject: string;
+}
+
+export interface DiffItem {
+  id: string;
+  name: string;
+  fields?: string[];
+}
+
+export interface DiffSection {
+  added: DiffItem[];
+  removed: DiffItem[];
+  changed: DiffItem[];
+}
+
+export interface Diff {
+  model: string[];
+  elements: DiffSection;
+  relationships: DiffSection;
+  flows: DiffSection;
+  contexts: DiffSection;
+  contextMap: DiffSection;
+  terms: DiffSection;
+}
+
 export type ServerMessage =
   | { type: 'hello'; file: string; state: ModelMessage; settings: Settings; suggestions: import('./types').Suggestion[]; transcript: import('./types').Segment[]; sharedView?: string }
   | ModelMessage
@@ -35,6 +71,7 @@ export type ServerMessage =
   | { type: 'suggestions'; suggestions: import('./types').Suggestion[] }
   | { type: 'navigate'; view: string; speaker?: string }
   | { type: 'settings'; settings: Settings }
+  | { type: 'git'; message: string }
   | { type: 'error'; message: string };
 
 export interface ModelMessage {

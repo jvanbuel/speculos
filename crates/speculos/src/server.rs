@@ -3,7 +3,7 @@
 //! and keeps every client in sync.
 
 use crate::state::{InterpreterMode, Segment, Session, Settings};
-use crate::{llm, workspace};
+use crate::{git, llm, workspace};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path as AxPath, Query, State};
 use axum::http::{header, StatusCode};
@@ -14,7 +14,7 @@ use futures::{SinkExt, StreamExt};
 use notify::{RecursiveMode, Watcher};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use speculos_core::{export, format, lint, view, Lens, Op, ViewKind};
+use speculos_core::{export, format, lint, view, Lens, Model, Op, ViewKind};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -31,7 +31,15 @@ pub struct ServeOptions {
     pub port: u16,
     pub web_dir: Option<PathBuf>,
     pub settings: Settings,
+    /// Remote repository URL when serving a clone (`serve --repo`); edits are
+    /// committed and pushed, and remote changes are pulled.
+    pub remote: Option<String>,
 }
+
+/// How long the model must be quiet before an edit is committed and pushed.
+const COMMIT_QUIET: Duration = Duration::from_secs(3);
+/// How often a remote checkout pulls when nobody edits.
+const PULL_EVERY: Duration = Duration::from_secs(30);
 
 pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     let file = workspace::canonical(&opts.file);
@@ -44,7 +52,16 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     let text = std::fs::read_to_string(&file)?;
     let mut session = Session::new(file.clone(), model, text);
     session.settings = opts.settings;
+    session.remote = opts.remote.clone();
+    let saved = opts.remote.as_ref().map(|_| {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        session.saved = Some(tx);
+        rx
+    });
     let shared: Shared = Arc::new(Mutex::new(session));
+    if let Some(rx) = saved {
+        spawn_remote_worker(shared.clone(), file.clone(), rx);
+    }
 
     watch_file(shared.clone(), file.clone())?;
     spawn_llm_worker(shared.clone());
@@ -66,6 +83,9 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
         .route("/suggestions", get(get_suggestions))
         .route("/suggestions/{id}/{decision}", post(decide))
         .route("/settings", get(get_settings).put(put_settings))
+        .route("/git/log", get(git_log))
+        .route("/git/model", get(git_model))
+        .route("/git/diff", get(git_diff))
         .route("/ws", get(ws))
         .with_state(shared.clone());
 
@@ -191,13 +211,67 @@ fn spawn_llm_worker(shared: Shared) {
     });
 }
 
+/// Commits and pushes edits after a quiet period, and pulls regularly.
+/// Git runs on a blocking thread, never under the session lock.
+fn spawn_remote_worker(shared: Shared, file: PathBuf, mut rx: tokio::sync::mpsc::UnboundedReceiver<Vec<String>>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(PULL_EVERY);
+        loop {
+            let mut changes: Vec<String> = vec![];
+            tokio::select! {
+                Some(c) = rx.recv() => {
+                    changes.extend(c);
+                    while let Ok(Some(c)) = tokio::time::timeout(COMMIT_QUIET, rx.recv()).await {
+                        changes.extend(c);
+                    }
+                }
+                _ = tick.tick() => {}
+            }
+            let message = commit_message(&changes);
+            let f = file.clone();
+            let result = tokio::task::spawn_blocking(move || git::sync(&f, message.as_deref())).await;
+            let s = shared.lock().await;
+            match result {
+                Ok(Ok(done)) => {
+                    if let Some(rev) = done.committed {
+                        let pushed = if done.pushed { " and pushed" } else { "" };
+                        s.send(json!({"type": "git", "message": format!("committed {rev}{pushed}")}));
+                    }
+                }
+                Ok(Err(e)) => {
+                    eprintln!("git sync: {e:#}");
+                    s.send(json!({"type": "error", "message": format!("{e:#}")}));
+                }
+                Err(e) => {
+                    eprintln!("git sync: {e}");
+                    s.send(json!({"type": "error", "message": e.to_string()}));
+                }
+            }
+        }
+    });
+}
+
+/// `None` when there is nothing to commit; else a subject plus every change.
+fn commit_message(changes: &[String]) -> Option<String> {
+    let mut list: Vec<&str> = changes.iter().map(String::as_str).collect();
+    list.dedup();
+    let first = list.first()?;
+    let more = if list.len() > 1 {
+        format!(" (+{} more)", list.len() - 1)
+    } else {
+        String::new()
+    };
+    let body: String = list.iter().map(|c| format!("- {c}\n")).collect();
+    Some(format!("speculos: {first}{more}\n\n{body}"))
+}
+
 fn bad(status: StatusCode, v: Value) -> Response {
     (status, Json(v)).into_response()
 }
 
 async fn info(State(s): State<Shared>) -> Json<Value> {
     let s = s.lock().await;
-    Json(json!({"file": s.file.display().to_string(), "version": s.version, "name": s.model.name}))
+    Json(json!({"file": s.file.display().to_string(), "version": s.version, "name": s.model.name, "remote": s.remote}))
 }
 
 async fn get_model(State(s): State<Shared>) -> Json<Value> {
@@ -272,10 +346,30 @@ struct ViewQuery {
     /// `context`: group nodes by bounded context
     #[serde(default)]
     group: Option<String>,
+    /// A git revision: compute the view from the model at that commit.
+    #[serde(default)]
+    rev: Option<String>,
+}
+
+/// The live model, or the model file at a git revision.
+async fn model_at(s: &Shared, rev: Option<&str>) -> Result<Model, Response> {
+    let Some(rev) = rev.filter(|r| !r.is_empty()) else {
+        return Ok(s.lock().await.model.clone());
+    };
+    let file = s.lock().await.file.clone();
+    let rev = rev.to_string();
+    let text = tokio::task::spawn_blocking(move || git::show(&file, &rev))
+        .await
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": e.to_string()})))?
+        .map_err(|e| bad(StatusCode::NOT_FOUND, json!({"error": format!("{e:#}")})))?;
+    format::parse_any(&text).map_err(|e| bad(StatusCode::UNPROCESSABLE_ENTITY, json!({"error": e.to_string()})))
 }
 
 async fn get_view(State(s): State<Shared>, Query(q): Query<ViewQuery>) -> Response {
-    let s = s.lock().await;
+    let model = match model_at(&s, q.rev.as_deref()).await {
+        Ok(m) => m,
+        Err(r) => return r,
+    };
     let kind = match ViewKind::parse(q.view.as_deref().unwrap_or("landscape")) {
         Ok(k) => k,
         Err(e) => return bad(StatusCode::BAD_REQUEST, json!({"error": e})),
@@ -284,15 +378,69 @@ async fn get_view(State(s): State<Shared>, Query(q): Query<ViewQuery>) -> Respon
         Ok(l) => l,
         Err(e) => return bad(StatusCode::BAD_REQUEST, json!({"error": e})),
     };
-    match view::compute(&s.model, &kind, lens, q.flow.as_deref().filter(|f| !f.is_empty())) {
+    match view::compute(&model, &kind, lens, q.flow.as_deref().filter(|f| !f.is_empty())) {
         Ok(mut v) => {
             if q.group.as_deref() == Some("context") && !matches!(kind, ViewKind::ContextMap | ViewKind::Domain(_)) {
-                view::group_by_context(&s.model, &mut v);
+                view::group_by_context(&model, &mut v);
             }
             Json(json!(v)).into_response()
         }
         Err(e) => bad(StatusCode::NOT_FOUND, json!({"error": e.to_string()})),
     }
+}
+
+/// Commits that touched the model file, newest first.
+async fn git_log(State(s): State<Shared>) -> Json<Value> {
+    let file = s.lock().await.file.clone();
+    let log = tokio::task::spawn_blocking(move || git::log(&file, 200)).await.unwrap_or_default();
+    Json(json!(log))
+}
+
+#[derive(Deserialize)]
+struct RevQuery {
+    rev: String,
+}
+
+async fn git_model(State(s): State<Shared>, Query(q): Query<RevQuery>) -> Response {
+    match model_at(&s, Some(&q.rev)).await {
+        Ok(m) => Json(json!({"model": m, "lint": lint::lint(&m)})).into_response(),
+        Err(r) => r,
+    }
+}
+
+#[derive(Deserialize)]
+struct DiffQuery {
+    /// Diff this commit against its parent (an empty model for the first commit).
+    #[serde(default)]
+    rev: Option<String>,
+    /// Or diff `from` against `to`; a missing `to` means the live model.
+    #[serde(default)]
+    from: Option<String>,
+    #[serde(default)]
+    to: Option<String>,
+}
+
+async fn git_diff(State(s): State<Shared>, Query(q): Query<DiffQuery>) -> Response {
+    let (old, new) = if let Some(rev) = q.rev.as_deref() {
+        let new = match model_at(&s, Some(rev)).await {
+            Ok(m) => m,
+            Err(r) => return r,
+        };
+        // No parent, or the file did not exist yet: everything is new.
+        let old = model_at(&s, Some(&format!("{rev}^")))
+            .await
+            .unwrap_or_else(|_| Model::new(new.name.clone()));
+        (old, new)
+    } else {
+        let Some(from) = q.from.as_deref() else {
+            return bad(StatusCode::BAD_REQUEST, json!({"error": "give rev, or from and optionally to"}));
+        };
+        match (model_at(&s, Some(from)).await, model_at(&s, q.to.as_deref()).await) {
+            (Ok(a), Ok(b)) => (a, b),
+            (Err(r), _) | (_, Err(r)) => return r,
+        }
+    };
+    Json(json!(speculos_core::diff::diff(&old, &new))).into_response()
 }
 
 async fn get_views(State(s): State<Shared>) -> Json<Value> {

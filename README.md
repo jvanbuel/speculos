@@ -188,6 +188,34 @@ speculos init --example                  # or: speculos init --name "My System"
 speculos serve
 ```
 
+### Git
+
+`speculos.yaml` is a plain file, so you version it with the rest of your code.
+The **History** tab lists the commits that touched it. Pick one to see the
+model as it was then (read-only): elements added in that commit glow green,
+changed ones amber, and the panel lists every added, removed and changed
+element, relationship, flow, context and term. The top entry shows
+uncommitted changes in the live model.
+
+The same data is on the API: `GET /api/git/log`, `GET /api/git/model?rev=`,
+`GET /api/git/diff?rev=` (a commit against its parent) or
+`?from=&to=` (`to` defaults to the live model), and `rev=` on `/api/view`.
+
+To keep the model in a remote repository instead of a local checkout:
+
+```bash
+speculos serve --repo git@github.com:acme/architecture.git \
+  [--branch main] [--file arch/speculos.yaml] [--checkout ~/arch]
+```
+
+speculos clones the repository (by default into `~/.cache/speculos/`), commits
+each edit after 3 seconds without changes, pushes it, and pulls every 30
+seconds. The commit message lists the changes. Only the model file is
+committed. On a conflict or a rejected push speculos aborts the rebase, shows the git
+error and tries again on the next pull. It never force-pushes; resolve the
+conflict in the checkout. git uses your own
+credentials and never prompts.
+
 ### Voice
 
 ```bash
@@ -368,5 +396,5 @@ This is a first version. Known limitations and next steps:
   some tools warn about it. Imported OWL axioms beyond classes, labels,
   subclassing, object properties and matches are ignored.
 - Next: decision records (ADRs) linked to elements, deployment views, an MCP
-  server next to the skill, model diffs between git revisions, and
+  server next to the skill, and
   server-side SVG export.

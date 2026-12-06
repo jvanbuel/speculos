@@ -4,6 +4,7 @@
 //! input always gives the same output, which makes the model safe to drive
 //! from agents, from the CLI, from the web UI and from live voice at once.
 
+pub mod diff;
 pub mod domain;
 pub mod export;
 pub mod format;

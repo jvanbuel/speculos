@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, connect, type ServerMessage } from './api';
+import { api, connect, type Diff, type ServerMessage } from './api';
 import { Canvas, type CanvasHandle } from './Canvas';
 import { Icon } from './icons';
 import { layoutView, type Layout } from './layout';
 import { LanguagePanel } from './language';
+import { diffMarks, HistoryPanel } from './history';
 import { Inspector, Issues, Outline, VoicePanel } from './panels';
 import { LEVEL, EXTERNAL, STATUS, SUBDOMAIN_LABEL, TERM_COLORS, TERM_LABEL, makePaint, type ColorBy } from './theme';
 import type { Issue, Lens, Model, Segment, Settings, Suggestion, View } from './types';
@@ -33,9 +34,17 @@ function availableViews(model: Model): { view: string; title: string; depth: num
 }
 
 export default function App() {
-  const [model, setModel] = useState<Model | null>(null);
+  const [liveModel, setModel] = useState<Model | null>(null);
+  const [liveLint, setLint] = useState<Issue[]>([]);
+  // A git revision being viewed (read-only), its model and its diff to the parent.
+  const [rev, setRev] = useState<string | null>(null);
+  const [revState, setRevState] = useState<{ model: Model; lint: Issue[]; diff: Diff } | null>(null);
+  const [remote, setRemote] = useState<string | null>(null);
+  // Bumped when the server commits, so the History tab refetches.
+  const [gitTick, setGitTick] = useState(0);
+  const model = rev ? (revState?.model ?? null) : liveModel;
+  const lint = rev ? (revState?.lint ?? []) : liveLint;
   const [version, setVersion] = useState(0);
-  const [lint, setLint] = useState<Issue[]>([]);
   const [undoable, setUndoable] = useState({ undo: false, redo: false });
   const [settings, setSettings] = useState<Settings | null>(null);
   const [transcript, setTranscript] = useState<Segment[]>([]);
@@ -52,7 +61,7 @@ export default function App() {
   const [layout, setLayout] = useState<Layout | null>(null);
   const [viewError, setViewError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [tab, setTab] = useState<'inspect' | 'language' | 'voice' | 'issues'>('inspect');
+  const [tab, setTab] = useState<'inspect' | 'language' | 'voice' | 'issues' | 'history'>('inspect');
   const [flowId, setFlowId] = useState<string>('');
   const [flowStep, setFlowStep] = useState(0);
 
@@ -112,6 +121,10 @@ export default function App() {
         case 'settings':
           setSettings(m.settings);
           break;
+        case 'git':
+          setGitTick((t) => t + 1);
+          flash(m.message);
+          break;
         case 'error':
           flash(m.message);
           break;
@@ -122,6 +135,21 @@ export default function App() {
   }, [flash, navigate]);
 
   useEffect(() => {
+    api.info().then((i) => setRemote(i.remote ?? null)).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!rev) return setRevState(null);
+    let cancelled = false;
+    Promise.all([api.gitModel(rev), api.gitDiff({ rev })])
+      .then(([m, diff]) => !cancelled && setRevState({ ...m, diff }))
+      .catch((e) => !cancelled && (flash(String(e.message ?? e)), setRev(null)));
+    return () => {
+      cancelled = true;
+    };
+  }, [rev, flash]);
+
+  useEffect(() => {
     hub.current?.send({ type: 'view', view: viewKey });
   }, [viewKey, connected]);
 
@@ -130,7 +158,7 @@ export default function App() {
     if (!model) return;
     let cancelled = false;
     api
-      .view(viewKey, lens, flowId || undefined, group ? 'context' : undefined)
+      .view(viewKey, lens, flowId || undefined, group ? 'context' : undefined, rev ?? undefined)
       .then(async (v) => {
         const l = await layoutView(v);
         if (cancelled) return;
@@ -142,7 +170,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [model, version, viewKey, lens, flowId, group]);
+  }, [model, version, viewKey, lens, flowId, group, rev]);
 
   useEffect(() => localStorage.setItem('speculos.colorBy', colorBy), [colorBy]);
   useEffect(() => localStorage.setItem('speculos.group', group ? 'context' : ''), [group]);
@@ -153,6 +181,7 @@ export default function App() {
       const typing = (e.target as HTMLElement).closest('input, textarea, select');
       if (typing) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        if (rev) return;
         e.preventDefault();
         (e.shiftKey ? api.redo() : api.undo()).catch(() => {});
       } else if (e.key === 'Escape') setSelected(null);
@@ -165,7 +194,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [view, flowId, model, navigate]);
+  }, [view, flowId, model, navigate, rev]);
 
   const views = useMemo(() => (model ? availableViews(model) : []), [model]);
   const dviews = useMemo(() => (model ? domainViews(model) : []), [model]);
@@ -247,8 +276,8 @@ export default function App() {
             contexts
           </button>
         )}
-        <button className="icon-btn" disabled={!undoable.undo} title="Undo (⌘Z)" onClick={() => api.undo()}>↶</button>
-        <button className="icon-btn" disabled={!undoable.redo} title="Redo (⇧⌘Z)" onClick={() => api.redo()}>↷</button>
+        <button className="icon-btn" disabled={!undoable.undo || !!rev} title="Undo (⌘Z)" onClick={() => api.undo()}>↶</button>
+        <button className="icon-btn" disabled={!undoable.redo || !!rev} title="Redo (⇧⌘Z)" onClick={() => api.redo()}>↷</button>
         <button className="icon-btn" title="Download SVG" onClick={downloadSvg}>⤓</button>
         <button className="icon-btn" title="Copy as Mermaid C4" onClick={copyMermaid}>M</button>
         <span className={`conn ${connected ? 'up' : 'down'}`} title={connected ? 'Live' : 'Disconnected'} />
@@ -306,7 +335,7 @@ export default function App() {
       </aside>
 
       <main className="stage">
-        <Canvas ref={canvas} layout={layout} layoutKey={view?.key} viewKey={viewKey} paint={paint} selected={selected} flow={view?.flow} flowStep={flowStep} onSelect={setSelected} onZoom={navigate} />
+        <Canvas ref={canvas} layout={layout} layoutKey={view?.key} viewKey={viewKey} paint={paint} selected={selected} flow={view?.flow} flowStep={flowStep} marks={rev ? diffMarks(revState?.diff ?? null) : undefined} onSelect={setSelected} onZoom={navigate} />
         {view && (
           <div className="view-title">
             <h1>{view.title}</h1>
@@ -314,6 +343,14 @@ export default function App() {
           </div>
         )}
         {viewError && <div className="view-error">{viewError}</div>}
+        {rev && (
+          <div className="rev-banner">
+            Viewing commit <code>{rev.slice(0, 7)}</code>, read-only.
+            <span className="mark added">added</span>
+            <span className="mark changed">changed</span>
+            <button className="btn small" onClick={() => setRev(null)}>Back to live</button>
+          </div>
+        )}
         {model && model.elements.length === 0 && (
           <div className="empty-state">
             <h2>An empty architecture</h2>
@@ -424,14 +461,22 @@ export default function App() {
           <button className={tab === 'issues' ? 'on' : ''} onClick={() => setTab('issues')}>
             Issues{warnCount > 0 && <span className="badge warn">{warnCount}</span>}
           </button>
+          <button className={tab === 'history' ? 'on' : ''} onClick={() => setTab('history')}>
+            History
+          </button>
         </div>
         <div className="tab-body">
+          <fieldset className="plain" disabled={!!rev}>
           {tab === 'inspect' && model && <Inspector model={model} id={selected} view={viewKey} paint={paint} onSelect={setSelected} onOpen={openElement} onNavigate={navigate} />}
           {tab === 'language' && model && (
             <LanguagePanel model={model} paint={paint} view={viewKey} selected={selected} onSelect={(id) => (setSelected(id), setTab('inspect'))} onNavigate={navigate} />
           )}
           {tab === 'voice' && <VoicePanel model={model} settings={settings} transcript={transcript} suggestions={suggestions} />}
           {tab === 'issues' && <Issues issues={lint} onSelect={(id) => (setSelected(id), setTab('inspect'))} />}
+          </fieldset>
+          {tab === 'history' && (
+            <HistoryPanel refresh={`${version}:${gitTick}`} rev={rev} diff={revState?.diff ?? null} remote={remote} onPick={(r) => (setRev(r), setSelected(null))} onSelect={setSelected} />
+          )}
         </div>
       </aside>
     </div>
