@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "src/styles.css"
+        ],
+        "createdAt": "2026-12-08T10:18:00.507Z",
+        "reason": "Claude decided: .node-diff left border colours added/changed/removed in the diff viewer, a diff gutter that carries meaning"
+      }
+    ]
+  }
+}

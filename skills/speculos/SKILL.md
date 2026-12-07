@@ -23,6 +23,11 @@ speculos views           # views that exist
 
 No `speculos.yaml` yet? `speculos init --name "<System name>"`.
 
+The model may instead be a `speculos/` folder of LikeC4 `.c4` files (see the
+README). Change it with the same commands; they keep each element in its
+file. If you edit `.c4` files by hand, run `speculos lint` after: it reports
+syntax speculos cannot store with the file and line.
+
 ## The metamodel
 
 | kind | lives in | types (`--type`) |

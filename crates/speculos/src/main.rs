@@ -57,6 +57,13 @@ enum Cmd {
         #[arg(long)]
         example: bool,
     },
+    /// Write the model as a folder of LikeC4 files, one per system, context and flow.
+    /// The YAML file is left in place; delete it once you have checked the folder.
+    Convert {
+        /// The folder to create (default: `speculos/` next to the file)
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Serve the web UI, the API and live voice integration
     Serve {
         #[arg(short, long, default_value_t = 4321, env = "SPECULOS_PORT")]
@@ -518,6 +525,30 @@ async fn run() -> Result<()> {
             let m = if example { example_model(&name) } else { Model::new(name) };
             workspace::save(&ctx.file, &m)?;
             println!("created {}", ctx.file.display());
+        }
+        Cmd::Convert { out } => {
+            if workspace::is_folder(&ctx.file) {
+                bail!("{} is already a folder", ctx.file.display());
+            }
+            let m = workspace::load(&ctx.file)?;
+            let dir = out.unwrap_or_else(|| workspace::canonical(&ctx.file).with_file_name(workspace::DEFAULT_DIR));
+            if dir.exists() {
+                bail!("{} already exists", dir.display());
+            }
+            workspace::save(&dir, &m)?;
+            let back = workspace::load(&dir).context("reading the new folder back")?;
+            if !speculos_core::likec4::same_model(&m, &back) {
+                bail!(
+                    "{} does not read back as the same model; {} is unchanged",
+                    dir.display(),
+                    ctx.file.display()
+                );
+            }
+            println!(
+                "wrote {} and checked it reads back as the same model. {} is unchanged: delete it when you are happy with the folder.",
+                dir.display(),
+                ctx.file.display()
+            );
         }
         Cmd::Serve {
             port,

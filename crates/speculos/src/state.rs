@@ -208,12 +208,19 @@ impl Session {
             self.undo.remove(0);
         }
         self.redo.clear();
-        self.persist_and_broadcast(source, &changes)
+        if let Err(e) = self.persist_and_broadcast(source, &changes) {
+            // Not written: keep memory and disk the same.
+            if let Some(prev) = self.undo.pop() {
+                self.model = prev;
+            }
+            return Err(e);
+        }
+        Ok(())
     }
 
     fn persist_and_broadcast(&mut self, source: &str, changes: &[String]) -> anyhow::Result<()> {
-        self.version += 1;
         self.last_written = workspace::save(&self.file, &self.model)?;
+        self.version += 1;
         if let Some(tx) = &self.saved {
             let _ = tx.send(changes.to_vec());
         }
@@ -254,11 +261,12 @@ impl Session {
     }
 
     /// The file changed on disk (an agent or a human edited it).
-    pub fn external_change(&mut self, text: String) {
+    pub fn external_change(&mut self, snap: Option<crate::workspace::Snapshot>) {
+        let Some((text, parsed)) = snap else { return };
         if text == self.last_written {
             return;
         }
-        match speculos_core::format::parse_any(&text) {
+        match parsed {
             Ok(m) if m == self.model => self.last_written = text,
             Ok(m) => {
                 let prev = std::mem::replace(&mut self.model, m);
@@ -502,10 +510,11 @@ mod tests {
     fn external_edits_are_picked_up() {
         let (_d, mut s) = session();
         let mut rx = s.tx.subscribe();
-        s.external_change("name: edited\nelements: []\nrelationships: []\n".into());
+        let snap = |t: &str| Some((t.to_string(), speculos_core::format::parse_any(t).map_err(|e| e.to_string())));
+        s.external_change(snap("name: edited\nelements: []\nrelationships: []\n"));
         assert_eq!(s.model.name, "edited");
         assert!(rx.try_recv().unwrap().contains("\"source\":\"file\""));
-        s.external_change("name: [broken".into());
+        s.external_change(snap("name: [broken"));
         assert_eq!(s.model.name, "edited");
     }
 }

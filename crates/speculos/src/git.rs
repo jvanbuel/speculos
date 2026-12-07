@@ -39,6 +39,9 @@ fn run(dir: &Path, args: &[&str]) -> Result<String> {
 
 /// Directory and `./name` path of the model file, as git wants them.
 fn split(file: &Path) -> (&Path, String) {
+    if file.is_dir() {
+        return (file, ".".into());
+    }
     let dir = file.parent().unwrap_or(Path::new("."));
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     (dir, format!("./{name}"))
@@ -50,10 +53,14 @@ fn split(file: &Path) -> (&Path, String) {
 pub fn log(file: &Path, limit: usize) -> Vec<Commit> {
     let (dir, name) = split(file);
     let n = limit.to_string();
-    let Ok(out) = run(
-        dir,
-        &["log", "-n", &n, "--follow", "--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s", "--", &name],
-    ) else {
+    let format = "--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s";
+    // `--follow` works for one file only.
+    let args: Vec<&str> = if file.is_dir() {
+        vec!["log", "-n", &n, format, "--", &name]
+    } else {
+        vec!["log", "-n", &n, "--follow", format, "--", &name]
+    };
+    let Ok(out) = run(dir, &args) else {
         return vec![];
     };
     out.lines()
@@ -84,6 +91,32 @@ pub fn show(file: &Path, rev: &str) -> Result<String> {
     let sha =
         run(dir, &["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")]).map_err(|_| anyhow!("unknown revision `{rev}`"))?;
     run(dir, &["show", &format!("{}:{name}", sha.trim())])
+}
+
+/// The LikeC4 files and `likec4.config.json` under the folder `dir` at
+/// revision `rev`, as `(path relative to dir, text)`. Empty when the folder
+/// did not exist then.
+///
+/// # Errors
+///
+/// Fails when `rev` is not a commit.
+pub fn show_tree(dir: &Path, rev: &str) -> Result<Vec<(String, String)>> {
+    if rev.is_empty() || rev.starts_with('-') {
+        bail!("invalid revision `{rev}`");
+    }
+    let sha =
+        run(dir, &["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")]).map_err(|_| anyhow!("unknown revision `{rev}`"))?;
+    let sha = sha.trim();
+    // Paths come back relative to `dir` because git runs there.
+    let names = run(dir, &["ls-tree", "-r", "--name-only", sha, "--", "."])?;
+    let mut files = vec![];
+    for n in names
+        .lines()
+        .filter(|n| speculos_core::likec4::is_source(n) || *n == speculos_core::likec4::CONFIG)
+    {
+        files.push((n.to_string(), run(dir, &["show", &format!("{sha}:./{n}")])?));
+    }
+    Ok(files)
 }
 
 /// Where `serve --repo` keeps its clone by default.

@@ -330,6 +330,7 @@ your Claude Code login.
 
 ```text
 speculos init [--example]                    create speculos.yaml
+speculos convert [--out DIR]                 write the model as a folder of LikeC4 files
 speculos serve [--port 4321] [--interpreter rules|llm|hybrid|off] [--auto-apply]
 speculos show                                outline of the model (ids included)
 speculos views | view <view> [--lens] [--flow]   views include contextmap, domain:<context>
@@ -415,6 +416,79 @@ contextMap:
 
 The file is nested for readability, written in a stable order, and is meant to
 be reviewed in pull requests.
+
+### As LikeC4 files
+
+The model can also live in a folder of [LikeC4](https://likec4.dev) files, so
+edits to different systems land in different files, and the LikeC4 VS Code
+extension checks names across files while you edit by hand.
+
+```text
+speculos convert [--out speculos/]   write the folder; the YAML file is left in place
+speculos serve -f speculos/          or run commands from the folder's parent
+```
+
+```text
+speculos/
+  likec4.config.json      model name (title), description, namespace
+  specification.c4        element kinds, relationship kinds, tags
+  model/shop.c4           one top-level element, its children, and the relationships that start there
+  domain/sales.c4         one bounded context with its terms and context-map relationships
+  domain/terms.c4         terms outside a context
+  flows/checkout.c4       one flow as a dynamic view
+  views/speculos.c4       a static view per level speculos draws, rewritten on every save
+```
+
+```c4
+model {
+  shop = system "Shop" {
+    order-service = container "Order Service" {
+      technology "Go"
+    }
+    orders-db = container "Orders DB" {
+      technology "PostgreSQL"
+      icon tech:postgresql
+      metadata {
+        archetype "database"
+        team "Checkout"
+      }
+    }
+  }
+  shop.order-service -> shop.orders-db "Stores orders" {
+    technology "SQL"
+  }
+}
+```
+
+- Fields LikeC4 has (title, description, technology, icon, tags) map directly.
+  The rest (type, team, status, external, context) goes into `metadata`.
+- Bounded contexts and terms are elements of kind `context` and `term`.
+  Context-map relationships have the kind `contextMap`. Term relationships
+  have the kinds `partOf`, `isA`, `mapsTo` and `implementedBy`, or no kind
+  (verb as title).
+- An id LikeC4 cannot use (a keyword such as `order`, a leading digit, a
+  clash with a context id) is written escaped (`order_`), with the real id in
+  `metadata { id }`.
+- A change rewrites the `model` block and flows of the files it touches, so
+  comments inside those blocks are lost. Other files are left as they are.
+  Elements stay in the file they are in. Other blocks (static views,
+  deployment, your own specification) and dynamic views with more than
+  plain steps are kept as written.
+- It reads what it writes, plus the common hand-written forms (kind before
+  id, nested relationships, names looked up the way LikeC4 does). `extend`,
+  two-way relationships, `link` and `style` are errors that name the file
+  and line, because speculos could not store them. A `summary` is read as
+  the description.
+- `views/speculos.c4` holds a view for the landscape and for each element
+  with children, so LikeC4's tools show the same levels. For example
+  `npx likec4 export drawio speculos/` writes one `.drawio` file per view.
+  Put your own views in another
+  file; a hand-written view id wins and the generated one gets a `_view`
+  suffix.
+- LikeC4 rejects a relationship between an element and its own parent;
+  speculos allows one, so avoid it in a LikeC4 folder.
+- Logos: LikeC4 has its own icon set. A logo it does not have is kept in
+  `metadata { logo }` and shown by speculos only.
 
 ## Development
 

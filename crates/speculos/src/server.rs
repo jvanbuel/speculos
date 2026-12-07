@@ -51,8 +51,7 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
         workspace::save(&file, &m)?;
         eprintln!("created {}", file.display());
     }
-    let model = workspace::load(&file)?;
-    let text = std::fs::read_to_string(&file)?;
+    let (text, model) = workspace::snapshot(&file)?;
     let mut session = Session::new(file.clone(), model, text);
     session.settings = opts.settings;
     session.remote = opts.remote.clone();
@@ -151,22 +150,36 @@ fn find_web_dir(explicit: Option<PathBuf>) -> Option<PathBuf> {
 fn watch_file(shared: Shared, file: PathBuf) -> anyhow::Result<()> {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
     let target = file.clone();
+    let folder = file.is_dir();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if let Ok(ev) = res {
-            if ev.paths.iter().any(|p| p.file_name() == target.file_name()) {
+            let ours = |p: &Path| {
+                if folder {
+                    p.extension().is_some_and(|x| x == "c4" || x == "likec4")
+                        || p.file_name().is_some_and(|n| n == speculos_core::likec4::CONFIG)
+                } else {
+                    p.file_name() == target.file_name()
+                }
+            };
+            if ev.paths.iter().any(|p| ours(p)) {
                 let _ = tx.send(());
             }
         }
     })?;
-    watcher.watch(file.parent().unwrap_or(Path::new(".")), RecursiveMode::NonRecursive)?;
+    if folder {
+        watcher.watch(&file, RecursiveMode::Recursive)?;
+    } else {
+        watcher.watch(file.parent().unwrap_or(Path::new(".")), RecursiveMode::NonRecursive)?;
+    }
     tokio::spawn(async move {
         let _keep = watcher;
         while rx.recv().await.is_some() {
             // Debounce bursts of events from editors.
             tokio::time::sleep(Duration::from_millis(120)).await;
             while rx.try_recv().is_ok() {}
-            if let Ok(text) = tokio::fs::read_to_string(&file).await {
-                shared.lock().await.external_change(text);
+            let f = file.clone();
+            if let Ok(snap) = tokio::task::spawn_blocking(move || workspace::snapshot_text(&f)).await {
+                shared.lock().await.external_change(snap);
             }
         }
     });
@@ -370,11 +383,10 @@ async fn model_at(s: &Shared, rev: Option<&str>) -> Result<Model, Response> {
     };
     let file = s.lock().await.file.clone();
     let rev = rev.to_string();
-    let text = tokio::task::spawn_blocking(move || git::show(&file, &rev))
+    tokio::task::spawn_blocking(move || workspace::load_at(&file, &rev))
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": e.to_string()})))?
-        .map_err(|e| bad(StatusCode::NOT_FOUND, json!({"error": format!("{e:#}")})))?;
-    format::parse_any(&text).map_err(|e| bad(StatusCode::UNPROCESSABLE_ENTITY, json!({"error": e.to_string()})))
+        .map_err(|e| bad(StatusCode::NOT_FOUND, json!({"error": format!("{e:#}")})))
 }
 
 async fn get_view(State(s): State<Shared>, Query(q): Query<ViewQuery>) -> Response {

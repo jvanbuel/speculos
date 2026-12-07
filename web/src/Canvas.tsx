@@ -1,7 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Glyph } from './icons';
-import { LogoMark, logoFor, type Logo } from './logos';
+import { LogoMark, logoFor } from './logos';
 import { DESC_LINE, FONT, KIND_Y, NAME_Y, TECH_Y, descStart, hasLexicon, lexiconY, measure, shapeTop, type Layout, type PlacedEdge, type PlacedNode, type Point } from './layout';
 import { accent, STATUS, SUBDOMAIN_LABEL, TERM_LABEL, type Paint } from './theme';
 import { archetypeOf, type FlowHighlight, type SubdomainType, type TermKind, type ViewDiff } from './types';
@@ -85,48 +85,8 @@ function keyboard(name: string, onSelect: () => void, onZoom: () => void) {
   };
 }
 
-/** Below this zoom, nodes show only their name, at a size you can read. */
-const FAR_K = 0.6;
 /** Fitting a view never zooms out further than this. */
 const MIN_FIT_K = 0.4;
-
-/** Words of `text` in at most `max` lines of `width`, the last one cut with an ellipsis. */
-function wrap(text: string, width: number, font: string, max: number): string[] {
-  const lines: string[] = [];
-  let cur = '';
-  for (const w of text.split(/\s+/)) {
-    const next = cur ? `${cur} ${w}` : w;
-    if (measure(next, font) <= width || !cur) cur = next;
-    else {
-      lines.push(cur);
-      cur = w;
-    }
-  }
-  if (cur) lines.push(cur);
-  if (lines.length <= max) return lines.map((l) => truncate(l, width, font));
-  return [...lines.slice(0, max - 1), truncate(lines.slice(max - 1).join(' '), width, font)];
-}
-
-/** A zoomed-out node: logo and name only, the name about 13px on screen. */
-function FarLabel({ p, k, color, logo, type, deprecated }: { p: PlacedNode; k: number; color: string; logo: Logo | null; type: string; deprecated: boolean }) {
-  const size = Math.min(Math.max(13 / k, 15), 40);
-  const font = `650 ${size}px ${FONT}`;
-  // People already draw their head above the box.
-  const icon = ['person', 'team', 'role'].includes(type) ? 0 : size * 0.75;
-  const lines = wrap(p.node.name, p.w - 28, font, Math.max(1, Math.min(3, Math.floor((p.h - icon - 12) / (size * 1.1)))));
-  const blockH = icon + 6 + lines.length * size * 1.1;
-  const y0 = (p.h - blockH) / 2;
-  return (
-    <g pointerEvents="none">
-      {icon > 0 && (logo ? <LogoMark logo={logo} x={p.w / 2 - icon / 2} y={y0} size={icon} color={color} /> : <Glyph name={type} x={p.w / 2 - icon / 2} y={y0} size={icon} color={color} />)}
-      {lines.map((l, i) => (
-        <text key={i} x={p.w / 2} y={y0 + icon + 6 + (i + 0.85) * size * 1.1} textAnchor="middle" fill="var(--c-f1f5f9)" fontSize={size} fontWeight={650} fontFamily={FONT} textDecoration={deprecated ? 'line-through' : undefined}>
-          {l}
-        </text>
-      ))}
-    </g>
-  );
-}
 
 /** Cut `text` with an ellipsis to fit `width`; `spacing` is extra px per character (letter-spacing). */
 function truncate(text: string, width: number, font: string, spacing = 0): string {
@@ -311,7 +271,7 @@ function ContextShape({ p, color, selected, dim, onSelect, onZoom }: { p: Placed
   );
 }
 
-function NodeShape({ p, color, selected, dim, onSelect, onZoom, k = 1 }: { p: PlacedNode; color: string; selected: boolean; dim: boolean; onSelect: () => void; onZoom: () => void; k?: number }) {
+function NodeShape({ p, color, selected, dim, onSelect, onZoom }: { p: PlacedNode; color: string; selected: boolean; dim: boolean; onSelect: () => void; onZoom: () => void }) {
   const n = p.node;
   if (n.kind === 'term') return <TermNote p={p} color={color} selected={selected} dim={dim} onSelect={onSelect} onZoom={onZoom} />;
   if (n.kind === 'context') return <ContextShape p={p} color={color} selected={selected} dim={dim} onSelect={onSelect} onZoom={onZoom} />;
@@ -367,8 +327,7 @@ function NodeShape({ p, color, selected, dim, onSelect, onZoom, k = 1 }: { p: Pl
           ))}
         </g>
       )}
-      {k < FAR_K && <FarLabel p={p} k={k} color={color} logo={logo} type={type} deprecated={status === 'deprecated'} />}
-      <g transform={`translate(0, ${top})`} display={k < FAR_K ? 'none' : undefined}>
+      <g transform={`translate(0, ${top})`}>
         {!(type === 'person' || type === 'team' || type === 'role') && (
           <g>
             <circle cx={28} cy={KIND_Y - 4} r={13} fill={color} fillOpacity={0.14} />
@@ -408,12 +367,12 @@ function NodeShape({ p, color, selected, dim, onSelect, onZoom, k = 1 }: { p: Pl
           </text>
         ))}
       </g>
-      {n.team && k >= FAR_K && (
+      {n.team && (
         <text x={p.w - 16} y={p.h - (n.zoom ? 26 : 12) - (type === 'database' || type === 'cache' ? 8 : 0)} textAnchor="end" fill="var(--c-64748b)" fontSize={10} fontFamily={FONT}>
           {n.team}
         </text>
       )}
-      {n.zoom && k >= FAR_K && (
+      {n.zoom && (
         <g className="zoom-hint" onClick={(e) => (e.stopPropagation(), onZoom())}>
           <text x={16} y={p.h - 12 - (type === 'database' || type === 'cache' ? 8 : 0)} fill={color} fontSize={10.5} fontWeight={600} fontFamily={FONT}>
             {`⤢  ${n.childCount} inside`}
@@ -491,7 +450,7 @@ function EndBadge({ pts, labels, color }: { pts: Point[]; labels: string[]; colo
   );
 }
 
-function EdgeShape({ e, state, step, far }: { e: PlacedEdge; state: 'normal' | 'hi' | 'dim' | 'flow' | 'flow-current'; step?: number[]; far?: boolean }) {
+function EdgeShape({ e, state, step }: { e: PlacedEdge; state: 'normal' | 'hi' | 'dim' | 'flow' | 'flow-current'; step?: number[]}) {
   const ed = e.edge;
   const kind = ed.edgeKind ?? 'relationship';
   const proposed = ed.status === 'proposed';
@@ -531,7 +490,7 @@ function EdgeShape({ e, state, step, far }: { e: PlacedEdge; state: 'normal' | '
       >
         <title>{`${ed.label ?? ''}${ed.relationships.length > 1 ? `\n${ed.relationships.join('\n')}` : ''}`}</title>
       </path>
-      {l && (ed.label || ed.technology) && !(far && (state === 'normal' || state === 'dim')) && (
+      {l && (ed.label || ed.technology) && (
         <g transform={`translate(${l.x}, ${l.y})`}>
           <rect width={l.w} height={l.h} rx={7} fill="var(--c-0b1222)" stroke={state === 'flow' || state === 'flow-current' ? FLOW : 'var(--c-26324d)'} strokeOpacity={state === 'flow' || state === 'flow-current' ? 0.7 : 1} />
           {ed.label && (
@@ -806,7 +765,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, 
           const change = diff?.edges[e.edge.id];
           return (
             <g key={e.edge.id} className={change ? `diff-edge-${change}` : undefined}>
-              <EdgeShape e={e} state={state} step={flowSteps} far={rk < FAR_K} />
+              <EdgeShape e={e} state={state} step={flowSteps} />
             </g>
           );
         })}
@@ -818,7 +777,6 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, 
                 p={p}
                 color={accent(p.node, paint)}
                 selected={selected === p.node.id}
-                k={rk}
                 dim={(flowInfo ? !flowInfo.nodes.has(p.node.id) : false) || (connected ? !connected.has(p.node.id) : false)}
                 onSelect={() => onSelect(p.node.id)}
                 onZoom={() => {

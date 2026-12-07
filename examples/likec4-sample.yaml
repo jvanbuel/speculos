@@ -1,0 +1,157 @@
+# Test fixture for the LikeC4 folder format: every field, plus ids and
+# strings LikeC4 cannot take as they are.
+name: Shop "Online"
+description: |-
+  A shop with \ backslashes, "quotes" and [[brackets]].
+  Second line.
+namespace: https://example.com/shop#
+elements:
+  - id: customer
+    kind: person
+    name: Customer
+    description: Buys things
+  - id: order
+    kind: person
+    type: role
+    name: Order desk
+  - id: 2fa
+    kind: system
+    name: Two-factor
+    external: true
+    icon: https://example.com/logo.svg
+  - id: lambda
+    kind: system
+    name: Lambda
+    icon: aws:lambda
+  - id: café
+    kind: system
+    name: Café system
+    icon: data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=
+  - id: billing
+    kind: system
+    name: Billing
+    team: finance
+    status: deprecated
+    context: billing
+    tags: [legacy, "has space", team.x, order]
+  - id: shop
+    kind: system
+    name: Shop
+    context: sales
+    children:
+      - id: web
+        kind: container
+        type: webapp
+        name: Web app
+        technology: TypeScript, React
+        icon: react
+      - id: api
+        kind: container
+        type: service
+        name: API
+        technology: Python
+        icon: databricks
+        status: proposed
+        children:
+          - id: view
+            kind: component
+            name: View renderer
+          - id: orders
+            kind: component
+            name: Order service
+            description: "It's \"quoted\""
+      - id: db
+        kind: container
+        type: database
+        name: Database
+        technology: PostgreSQL
+        icon: postgresql
+        tags: [pii]
+relationships:
+  - from: customer
+    to: web
+    label: Browses
+    technology: HTTPS
+  - from: web
+    to: api
+    label: Calls
+  - from: web
+    to: api
+    label: Calls again
+    interaction: async
+    tags: [critical]
+  - id: custom-id
+    from: orders
+    to: db
+    interaction: data
+    status: proposed
+  - from: api
+    to: 2fa
+    technology: gRPC
+  - from: billing
+    to: café
+    label: Pays
+contexts:
+  - id: sales
+    name: Sales
+    type: core
+    team: web
+    namespace: https://example.com/sales#
+    description: Selling things
+    terms:
+      - name: Order
+        kind: aggregate
+        definition: A customer's request to buy
+        aliases: [purchase]
+        avoid: [basket]
+        implementedBy: [orders, api]
+        mapsTo: [billing.invoice]
+      - name: Order line
+        kind: entity
+        aggregate: sales.order
+        relations:
+          - verb: belongs to
+            to: sales.order
+            cardinality: n..1
+          - verb: refers to
+            to: product
+      - id: view
+        name: View
+        isA: sales.order
+      # Shadows the loose term `product`: references must still reach the right one.
+      - name: Product
+        definition: How sales sees a product
+  - id: billing
+    name: Billing
+    type: generic
+    terms:
+      - name: Invoice
+contextMap:
+  - upstream: sales
+    downstream: billing
+    patterns: [customer-supplier, published-language]
+    description: Sales feeds billing
+  - upstream: billing
+    downstream: sales
+    patterns: [conformist]
+terms:
+  - name: Product
+    definition: Something we sell
+flows:
+  - id: order
+    name: Order
+    steps:
+      - from: web
+        to: api
+  - id: checkout
+    name: Checkout
+    description: From cart to payment
+    steps:
+      - from: customer
+        to: web
+        label: Places order
+      - from: web
+        to: api
+      - from: api
+        to: 2fa
+        label: Verifies

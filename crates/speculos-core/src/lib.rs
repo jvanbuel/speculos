@@ -9,6 +9,7 @@ pub mod domain;
 pub mod export;
 pub mod format;
 pub mod interpret;
+pub mod likec4;
 pub mod lint;
 pub mod model;
 pub mod ops;

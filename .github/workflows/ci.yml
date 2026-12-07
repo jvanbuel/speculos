@@ -18,6 +18,16 @@ jobs:
       - run: cargo test
       - name: Speculos documents itself, and the model must stay lint-clean
         run: cargo run -q -- lint --strict
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: LikeC4 accepts the folders speculos writes
+        run: |
+          for f in examples/likec4-sample.yaml speculos.yaml; do
+            out="$RUNNER_TEMP/$(basename "$f" .yaml)"
+            cargo run -q -- convert -f "$f" --out "$out" --offline
+            npx -y likec4@1.61.1 validate "$out"
+          done
 
   web:
     runs-on: ubuntu-latest
