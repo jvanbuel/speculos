@@ -436,7 +436,7 @@ mod tests {
         pub struct Dir(pub std::path::PathBuf);
         impl Dir {
             pub fn new() -> Self {
-                let p = std::env::temp_dir().join(format!("speculos-test-{}-{}", std::process::id(), super::now_ms() + rand()));
+                let p = std::env::temp_dir().join(format!("speculos-test-{}-{}-{}", std::process::id(), super::now_ms(), rand()));
                 std::fs::create_dir_all(&p).unwrap();
                 Dir(p)
             }
