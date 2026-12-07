@@ -268,59 +268,103 @@ fn mermaid_flowchart(view: &View) -> String {
     out
 }
 
-/// Mermaid C4 diagram for a computed view.
+/// Text for a quoted Mermaid label: no double quotes, no raw angle brackets.
+fn ml(s: &str) -> String {
+    q(s).replace('<', "#lt;").replace('>', "#gt;")
+}
+
+/// The first sentence of a description, cut at a word to about `max` characters.
+fn first_sentence(s: &str, max: usize) -> String {
+    let first = s.split_inclusive(". ").next().unwrap_or(s).trim().trim_end_matches('.');
+    if first.chars().count() <= max {
+        return first.to_string();
+    }
+    let cut: String = first.chars().take(max).collect();
+    match cut.rfind(' ') {
+        Some(i) => format!("{}…", &cut[..i]),
+        None => format!("{cut}…"),
+    }
+}
+
+/// Mermaid diagram for a computed view.
+///
+/// C4 views become a flowchart, not Mermaid's C4 diagram type: that one is
+/// experimental and places boxes in a fixed grid with straight edges, which
+/// is unreadable beyond a handful of elements. Flowcharts get a real layout,
+/// and classes keep the C4 look. There is no `layout: elk` header: it made no
+/// visible difference in testing, and many renderers lack the ELK plugin.
 pub fn mermaid(view: &View) -> String {
-    let header = if view.key == "landscape" || view.key.starts_with("context:") {
-        "C4Context"
-    } else if view.key.starts_with("containers:") {
-        "C4Container"
-    } else {
-        "C4Component"
-    };
     if view.key == "contextmap" || view.key.starts_with("domain:") {
         return mermaid_flowchart(view);
     }
-    let mut out = format!("{header}\n  title {}\n", q(&view.title));
+    let mut out = format!("---\ntitle: \"{}\"\n---\nflowchart TB\n", q(&view.title));
     fn emit(view: &View, out: &mut String, boundary: Option<&str>, depth: usize) {
+        let pad = "  ".repeat(depth + 1);
         for n in view.nodes.iter().filter(|n| n.boundary.as_deref() == boundary) {
-            let e = n;
-            let pad = "  ".repeat(depth + 1);
-            let id = mermaid_id(&e.id);
-            let d = q(e.description.as_deref().unwrap_or(""));
-            let t = q(e.technology.as_deref().unwrap_or(""));
-            if n.is_boundary {
-                let kw = if e.kind == "system" {
-                    "System_Boundary"
-                } else {
-                    "Container_Boundary"
-                };
-                let _ = writeln!(out, "{pad}{kw}({id}, \"{}\") {{", q(&e.name));
-                emit(view, out, Some(&e.id), depth + 1);
-                let _ = writeln!(out, "{pad}}}");
+            let id = mermaid_id(&n.id);
+            // Mermaid draws an empty subgraph as a sliver: draw it as a box.
+            let has_children = view.nodes.iter().any(|c| c.boundary.as_deref() == Some(n.id.as_str()));
+            if n.is_boundary && has_children {
+                let _ = writeln!(out, "{pad}subgraph {id}[\"<b>{}</b> <small>[{}]</small>\"]", ml(&n.name), n.kind);
+                emit(view, out, Some(&n.id), depth + 1);
+                let _ = writeln!(out, "{pad}end");
+                let _ = writeln!(out, "{pad}class {id} boundary");
                 continue;
             }
-            let ext = if e.external { "_Ext" } else { "" };
-            let line = match (e.kind.as_str(), e.archetype_or_default()) {
-                ("person", _) => format!("Person{ext}({id}, \"{}\", \"{d}\")", q(&e.name)),
-                ("system", _) => format!("System{ext}({id}, \"{}\", \"{d}\")", q(&e.name)),
-                ("container", "database" | "cache" | "storage") => format!("ContainerDb({id}, \"{}\", \"{t}\", \"{d}\")", q(&e.name)),
-                ("container", "queue" | "topic") => format!("ContainerQueue({id}, \"{}\", \"{t}\", \"{d}\")", q(&e.name)),
-                ("component", _) => format!("Component({id}, \"{}\", \"{t}\", \"{d}\")", q(&e.name)),
-                _ => format!("Container({id}, \"{}\", \"{t}\", \"{d}\")", q(&e.name)),
+            let archetype = n.archetype_or_default();
+            let kind = if n.external {
+                format!("external {archetype}")
+            } else {
+                archetype.to_string()
             };
-            let _ = writeln!(out, "{pad}{line}");
+            let meta = match n.technology.as_deref().filter(|t| !t.is_empty()) {
+                Some(tech) => format!("{kind}: {}", ml(tech)),
+                None => kind,
+            };
+            let mut label = format!("<b>{}</b><br/><small>[{meta}]</small>", ml(&n.name));
+            if let Some(d) = n.description.as_deref().filter(|d| !d.is_empty()) {
+                label += &format!("<br/>{}", ml(&first_sentence(d, 70)));
+            }
+            let shape = match (n.kind.as_str(), archetype) {
+                ("person", _) => format!("([\"{label}\"])"),
+                (_, "database" | "cache" | "storage") => format!("[(\"{label}\")]"),
+                _ => format!("[\"{label}\"]"),
+            };
+            let _ = writeln!(out, "{pad}{id}{shape}");
+            let class = if n.external { "external" } else { n.kind.as_str() };
+            let _ = writeln!(out, "{pad}class {id} {class}");
+            match n.status {
+                Status::Proposed => {
+                    let _ = writeln!(out, "{pad}class {id} proposed");
+                }
+                Status::Deprecated => {
+                    let _ = writeln!(out, "{pad}class {id} deprecated");
+                }
+                _ => {}
+            }
         }
     }
     emit(view, &mut out, None, 0);
     for e in &view.edges {
-        let _ = writeln!(
-            out,
-            "  Rel({}, {}, \"{}\", \"{}\")",
-            mermaid_id(&e.from),
-            mermaid_id(&e.to),
-            q(e.label.as_deref().unwrap_or("Uses")),
-            q(e.technology.as_deref().unwrap_or(""))
-        );
+        let arrow = if e.interaction == Interaction::Sync { "-->" } else { "-.->" };
+        let mut label = ml(e.label.as_deref().unwrap_or("Uses"));
+        if let Some(t) = e.technology.as_deref().filter(|t| !t.is_empty()) {
+            label += &format!("<br/><small>[{}]</small>", ml(t));
+        }
+        let _ = writeln!(out, "  {} {arrow}|\"{label}\"| {}", mermaid_id(&e.from), mermaid_id(&e.to));
+    }
+    // The palette of the speculOS canvas (colour by level).
+    for (class, style) in [
+        ("person", "fill:#2dd4bf,stroke:#0f766e,color:#1b1608"),
+        ("system", "fill:#a78bfa,stroke:#6d28d9,color:#1b1608"),
+        ("container", "fill:#60a5fa,stroke:#1d4ed8,color:#1b1608"),
+        ("component", "fill:#22d3ee,stroke:#0e7490,color:#1b1608"),
+        ("external", "fill:#e2e8f0,stroke:#64748b,color:#1b1608,stroke-dasharray:6 4"),
+        ("proposed", "stroke:#d97706,stroke-width:2px,stroke-dasharray:6 3"),
+        ("deprecated", "opacity:0.6,stroke-dasharray:3 3"),
+        ("boundary", "fill:none,stroke:#64748b,stroke-dasharray:6 4"),
+    ] {
+        let _ = writeln!(out, "  classDef {class} {style}");
     }
     out
 }
@@ -394,4 +438,47 @@ pub fn structurizr(model: &Model) -> String {
     }
     out.push_str("  }\n}\n");
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ops::{apply_all, parse_ops};
+    use crate::view::{compute, Lens, ViewKind};
+
+    #[test]
+    fn mermaid_c4_views_are_flowcharts_with_short_labels() {
+        let ops = parse_ops(
+            r#"[
+          {"op":"add","kind":"person","name":"Customer"},
+          {"op":"add","kind":"system","name":"Shop","description":"Sells things online. It also does a great many other things that nobody needs to read in a diagram."},
+          {"op":"add","kind":"system","name":"Stripe","external":true},
+          {"op":"add","kind":"container","name":"DB","in":"shop","type":"database","technology":"PostgreSQL"},
+          {"op":"relate","from":"customer","to":"shop","label":"Buys <things>"},
+          {"op":"relate","from":"shop","to":"stripe","label":"Charges","interaction":"async"}
+        ]"#,
+        )
+        .unwrap();
+        let m = apply_all(&Model::new("Shop"), &ops).unwrap().0;
+        let out = mermaid(&compute(&m, &ViewKind::Landscape, Lens::All, None).unwrap());
+        assert!(out.starts_with("---\ntitle: \"System landscape\"\n---\nflowchart TB\n"), "{out}");
+        assert!(!out.contains("C4"), "{out}");
+        assert!(out.contains("customer([\"<b>Customer</b>"), "{out}");
+        assert!(out.contains("<br/>Sells things online\"]"), "only the first sentence: {out}");
+        assert!(out.contains("class stripe external"), "{out}");
+        assert!(out.contains("customer -->|\"Buys #lt;things#gt;\"| shop"), "{out}");
+        assert!(out.contains("shop -.->|\"Charges\"| stripe"), "{out}");
+        let out = mermaid(&compute(&m, &ViewKind::Containers("shop".into()), Lens::All, None).unwrap());
+        assert!(
+            out.contains("db[(\"<b>DB</b><br/><small>[database: PostgreSQL]</small>\")]"),
+            "{out}"
+        );
+        assert!(out.contains("subgraph shop["), "{out}");
+    }
+
+    #[test]
+    fn first_sentence_cuts_at_a_word() {
+        assert_eq!(first_sentence("Short. More.", 70), "Short");
+        assert_eq!(first_sentence("one two three four", 9), "one two…");
+    }
 }

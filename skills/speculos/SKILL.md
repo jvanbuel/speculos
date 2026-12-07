@@ -181,7 +181,7 @@ understand a sentence; add `--apply` to apply it.
 ## Exports
 
 ```bash
-speculos export mermaid --view containers:shop   # Mermaid C4
+speculos export mermaid --view containers:shop   # Mermaid flowchart, C4 styled
 speculos export structurizr                      # Structurizr DSL
 speculos export outline
 speculos export glossary
