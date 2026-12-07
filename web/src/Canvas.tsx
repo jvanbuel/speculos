@@ -30,10 +30,10 @@ interface Transform {
   k: number;
 }
 
-const EDGE = '#5d6b85';
-const EDGE_HI = '#e2e8f0';
-const FLOW = '#fbbf24';
-const TRANSLATION = '#b9a3ff';
+const EDGE = 'var(--c-5d6b85)';
+const EDGE_HI = 'var(--c-e2e8f0)';
+const FLOW = 'var(--c-fbbf24)';
+const TRANSLATION = 'var(--c-b9a3ff)';
 const INK = '#1b1608';
 
 function roundedPath(pts: Point[], r = 10): string {
@@ -144,32 +144,32 @@ function TermNote({ p, color, selected, dim, onSelect, onZoom }: { p: PlacedNode
       onDoubleClick={(e) => (e.stopPropagation(), n.zoom && onZoom())}
     >
       <path d={d} transform="translate(3,4)" fill="#000" fillOpacity={0.35} />
-      {selected && <path d={d} fill="none" stroke="#fff" strokeWidth={6} strokeOpacity={0.35} />}
-      <path d={d} fill={ext ? '#0f1729' : color} stroke={color} strokeWidth={ext ? 1.6 : 0} strokeDasharray={ext ? '6 4' : undefined} />
+      {selected && <path d={d} fill="none" stroke="var(--c-ffffff)" strokeWidth={6} strokeOpacity={0.35} />}
+      <path d={d} fill={ext ? 'var(--c-0f1729)' : color} stroke={color} strokeWidth={ext ? 1.6 : 0} strokeDasharray={ext ? '6 4' : undefined} />
       {!ext && <path d={`M${w - fold},0 V${fold - 3} Q${w - fold},${fold} ${w - fold + 3},${fold} H${w} Z`} fill="#000" fillOpacity={0.18} />}
       <Glyph name={glyph} x={14} y={KIND_Y - 13} size={15} color={ext ? color : INK} />
       <text x={36} y={KIND_Y} fill={ext ? color : INK} fillOpacity={ext ? 1 : 0.72} fontSize={9.5} fontWeight={700} letterSpacing="0.09em" fontFamily={FONT}>
         {(TERM_LABEL[kind] ?? kind).toUpperCase()}
       </text>
-      <text x={14} y={NAME_Y} fill={ext ? '#f1f5f9' : INK} fontSize={15.5} fontWeight={750} fontFamily={FONT}>
+      <text x={14} y={NAME_Y} fill={ext ? 'var(--c-f1f5f9)' : INK} fontSize={15.5} fontWeight={750} fontFamily={FONT}>
         {truncate(n.name, w - 28, `750 15.5px ${FONT}`)}
       </text>
       {n.technology && (
-        <text x={14} y={TECH_Y} fill={ext ? '#8ea0bd' : INK} fillOpacity={ext ? 1 : 0.62} fontSize={11} fontStyle="italic" fontFamily={FONT}>
+        <text x={14} y={TECH_Y} fill={ext ? 'var(--c-8ea0bd)' : INK} fillOpacity={ext ? 1 : 0.62} fontSize={11} fontStyle="italic" fontFamily={FONT}>
           {truncate(ext ? `in ${n.technology}` : n.technology, w - 28, `italic 11px ${FONT}`)}
         </text>
       )}
       {hasLexicon(n) && (
         <text x={14} y={lexiconY(n)} fontSize={11} fontFamily={FONT}>
           {lex.map((x, i) => (
-            <tspan key={i} dx={i ? 10 : 0} fill={x.bad ? '#b4232c' : ext ? '#a3b1c6' : INK} fillOpacity={x.bad ? 1 : 0.7} textDecoration={x.bad ? 'line-through' : undefined} fontWeight={x.bad ? 600 : 400}>
+            <tspan key={i} dx={i ? 10 : 0} fill={x.bad ? '#b4232c' : ext ? 'var(--c-a3b1c6)' : INK} fillOpacity={x.bad ? 1 : 0.7} textDecoration={x.bad ? 'line-through' : undefined} fontWeight={x.bad ? 600 : 400}>
               {x.bad ? `⊘ ${x.text}` : x.text}
             </tspan>
           ))}
         </text>
       )}
       {p.descLines.map((l, i) => (
-        <text key={i} x={14} y={descStart(n) + i * DESC_LINE} fill={ext ? '#a3b1c6' : INK} fillOpacity={ext ? 1 : 0.86} fontSize={12} fontFamily={FONT}>
+        <text key={i} x={14} y={descStart(n) + i * DESC_LINE} fill={ext ? 'var(--c-a3b1c6)' : INK} fillOpacity={ext ? 1 : 0.86} fontSize={12} fontFamily={FONT}>
           {l}
         </text>
       ))}
@@ -206,7 +206,7 @@ function ContextShape({ p, color, selected, dim, onSelect, onZoom }: { p: Placed
       </defs>
       {sub === 'core' && <rect x={-6} y={-6} width={w + 12} height={h + 12} rx={r + 6} fill="none" stroke={color} strokeOpacity={0.35} strokeWidth={1.2} />}
       {selected && <rect width={w} height={h} rx={r} fill="none" stroke={color} strokeWidth={7} strokeOpacity={0.28} />}
-      <rect width={w} height={h} rx={r} fill="#0f1729" />
+      <rect width={w} height={h} rx={r} fill="var(--c-0f1729)" />
       <rect width={w} height={h} rx={r} fill={`url(#${gid})`} stroke={color} strokeOpacity={sub === 'generic' ? 0.55 : 0.85} strokeWidth={sub === 'core' ? 2 : 1.4} strokeDasharray={sub === 'generic' ? '6 5' : undefined} />
       <Glyph name="context" x={18} y={KIND_Y - 13} size={16} color={color} />
       <text x={42} y={KIND_Y} fill={color} fontSize={9.5} fontWeight={700} letterSpacing="0.09em" fontFamily={FONT}>
@@ -218,21 +218,21 @@ function ContextShape({ p, color, selected, dim, onSelect, onZoom }: { p: Placed
           {label}
         </text>
       </g>
-      <text x={18} y={NAME_Y + 2} fill="#f8fafc" fontSize={17} fontWeight={700} fontFamily={FONT}>
+      <text x={18} y={NAME_Y + 2} fill="var(--c-f8fafc)" fontSize={17} fontWeight={700} fontFamily={FONT}>
         {truncate(n.name, w - 36, `700 17px ${FONT}`)}
       </text>
       {n.technology && (
-        <text x={18} y={TECH_Y + 2} fill="#8ea0bd" fontSize={11} fontFamily={`ui-monospace, 'JetBrains Mono', SFMono-Regular, Menlo, monospace`}>
+        <text x={18} y={TECH_Y + 2} fill="var(--c-8ea0bd)" fontSize={11} fontFamily={`ui-monospace, 'JetBrains Mono', SFMono-Regular, Menlo, monospace`}>
           {truncate(n.technology, w - 36, `11px ui-monospace, monospace`)}
         </text>
       )}
       {p.descLines.map((l, i) => (
-        <text key={i} x={18} y={descStart(n) + 2 + i * DESC_LINE} fill="#a3b1c6" fontSize={12} fontFamily={FONT}>
+        <text key={i} x={18} y={descStart(n) + 2 + i * DESC_LINE} fill="var(--c-a3b1c6)" fontSize={12} fontFamily={FONT}>
           {l}
         </text>
       ))}
       {n.team && (
-        <text x={w - 20} y={h - 13} textAnchor="end" fill="#64748b" fontSize={10} fontFamily={FONT}>
+        <text x={w - 20} y={h - 13} textAnchor="end" fill="var(--c-64748b)" fontSize={10} fontFamily={FONT}>
           {n.team}
         </text>
       )}
@@ -281,12 +281,12 @@ function NodeShape({ p, color, selected, dim, onSelect, onZoom }: { p: PlacedNod
         </linearGradient>
       </defs>
       {selected && <path d={d} fill="none" stroke={color} strokeWidth={7} strokeOpacity={0.28} />}
-      <path d={d} fill="#0f1729" />
+      <path d={d} fill="var(--c-0f1729)" />
       <path d={d} fill={`url(#${gid})`} stroke={color} strokeOpacity={selected ? 1 : 0.7} strokeWidth={selected ? 2 : 1.4} strokeDasharray={status === 'proposed' ? '7 5' : undefined} />
-      {extra && <path d={extra} fill={type === 'component' ? '#0f1729' : 'none'} stroke={color} strokeOpacity={0.7} strokeWidth={1.4} />}
+      {extra && <path d={extra} fill={type === 'component' ? 'var(--c-0f1729)' : 'none'} stroke={color} strokeOpacity={0.7} strokeWidth={1.4} />}
       {(type === 'person' || type === 'team' || type === 'role') && (
         <g>
-          <circle cx={p.w / 2} cy={20} r={19} fill="#0f1729" stroke={color} strokeOpacity={0.7} strokeWidth={1.4} />
+          <circle cx={p.w / 2} cy={20} r={19} fill="var(--c-0f1729)" stroke={color} strokeOpacity={0.7} strokeWidth={1.4} />
           <Glyph name={type} x={p.w / 2 - 10} y={10} size={20} color={color} />
         </g>
       )}
@@ -324,22 +324,22 @@ function NodeShape({ p, color, selected, dim, onSelect, onZoom }: { p: PlacedNod
             </text>
           </g>
         )}
-        <text x={16} y={NAME_Y} fill="#f1f5f9" fontSize={15} fontWeight={650} fontFamily={FONT} textDecoration={status === 'deprecated' ? 'line-through' : undefined}>
+        <text x={16} y={NAME_Y} fill="var(--c-f1f5f9)" fontSize={15} fontWeight={650} fontFamily={FONT} textDecoration={status === 'deprecated' ? 'line-through' : undefined}>
           {truncate(n.name, p.w - 32, `650 15px ${FONT}`)}
         </text>
         {n.technology && (
-          <text x={16} y={TECH_Y} fill="#8ea0bd" fontSize={11} fontFamily={`ui-monospace, 'JetBrains Mono', SFMono-Regular, Menlo, monospace`}>
+          <text x={16} y={TECH_Y} fill="var(--c-8ea0bd)" fontSize={11} fontFamily={`ui-monospace, 'JetBrains Mono', SFMono-Regular, Menlo, monospace`}>
             {truncate(n.technology, p.w - 32, `11px ui-monospace, monospace`)}
           </text>
         )}
         {p.descLines.map((l, i) => (
-          <text key={i} x={16} y={descStart(n) + i * DESC_LINE} fill="#a3b1c6" fontSize={12} fontFamily={FONT}>
+          <text key={i} x={16} y={descStart(n) + i * DESC_LINE} fill="var(--c-a3b1c6)" fontSize={12} fontFamily={FONT}>
             {l}
           </text>
         ))}
       </g>
       {n.team && (
-        <text x={p.w - 16} y={p.h - (n.zoom ? 26 : 12) - (type === 'database' || type === 'cache' ? 8 : 0)} textAnchor="end" fill="#64748b" fontSize={10} fontFamily={FONT}>
+        <text x={p.w - 16} y={p.h - (n.zoom ? 26 : 12) - (type === 'database' || type === 'cache' ? 8 : 0)} textAnchor="end" fill="var(--c-64748b)" fontSize={10} fontFamily={FONT}>
           {n.team}
         </text>
       )}
@@ -381,7 +381,7 @@ function Boundary({ p, color, selected, onSelect }: { p: PlacedNode; color: stri
       />
       <rect width={p.w} height={46} rx={rx} fill={color} fillOpacity={0.05} />
       <Glyph name={ctx ? 'context' : type} x={20} y={15} size={16} color={color} />
-      <text x={44} y={28} fill="#e2e8f0" fontSize={14} fontWeight={650} fontFamily={FONT}>
+      <text x={44} y={28} fill="var(--c-e2e8f0)" fontSize={14} fontWeight={650} fontFamily={FONT}>
         {n.name}
       </text>
       <text x={44 + measure(n.name, `650 14px ${FONT}`) + 10} y={28} fill={color} fontSize={9.5} fontWeight={600} letterSpacing="0.09em" fontFamily={FONT}>
@@ -413,7 +413,7 @@ function EndBadge({ pts, labels, color }: { pts: Point[]; labels: string[]; colo
   const { p, vertical } = along(pts, w / 2 + 8);
   return (
     <g transform={`translate(${p.x}, ${p.y}) rotate(${vertical && w > 34 ? 90 : 0})`}>
-      <rect x={-w / 2} y={-9} width={w} height={18} rx={9} fill="#0b1222" stroke={color} strokeOpacity={0.85} />
+      <rect x={-w / 2} y={-9} width={w} height={18} rx={9} fill="var(--c-0b1222)" stroke={color} strokeOpacity={0.85} />
       <text x={0} y={3.5} textAnchor="middle" fontSize={10} fontWeight={700} letterSpacing="0.04em" fill={color} fontFamily={FONT}>
         {text}
       </text>
@@ -425,7 +425,7 @@ function EdgeShape({ e, state, step }: { e: PlacedEdge; state: 'normal' | 'hi' |
   const ed = e.edge;
   const kind = ed.edgeKind ?? 'relationship';
   const proposed = ed.status === 'proposed';
-  const base = kind === 'translation' ? TRANSLATION : kind === 'context-map' ? '#8193b2' : EDGE;
+  const base = kind === 'translation' ? TRANSLATION : kind === 'context-map' ? 'var(--c-8193b2)' : EDGE;
   const color = state === 'flow' || state === 'flow-current' ? FLOW : state === 'hi' ? EDGE_HI : proposed ? STATUS.proposed : base;
   const marker =
     kind === 'is-a'
@@ -463,13 +463,13 @@ function EdgeShape({ e, state, step }: { e: PlacedEdge; state: 'normal' | 'hi' |
       </path>
       {l && (ed.label || ed.technology) && (
         <g transform={`translate(${l.x}, ${l.y})`}>
-          <rect width={l.w} height={l.h} rx={7} fill="#0b1222" stroke={state === 'flow' || state === 'flow-current' ? FLOW : '#26324d'} strokeOpacity={state === 'flow' || state === 'flow-current' ? 0.7 : 1} />
+          <rect width={l.w} height={l.h} rx={7} fill="var(--c-0b1222)" stroke={state === 'flow' || state === 'flow-current' ? FLOW : 'var(--c-26324d)'} strokeOpacity={state === 'flow' || state === 'flow-current' ? 0.7 : 1} />
           {ed.label && (
             <text
               x={l.w / 2}
               y={16}
               textAnchor="middle"
-              fill={state === 'dim' ? '#64748b' : kind === 'translation' ? TRANSLATION : '#d4dcea'}
+              fill={state === 'dim' ? 'var(--c-64748b)' : kind === 'translation' ? TRANSLATION : 'var(--c-d4dcea)'}
               fontSize={11.5}
               fontWeight={kind === 'context-map' ? 650 : 500}
               fontStyle={kind === 'translation' ? 'italic' : undefined}
@@ -479,7 +479,7 @@ function EdgeShape({ e, state, step }: { e: PlacedEdge; state: 'normal' | 'hi' |
             </text>
           )}
           {ed.technology && (
-            <text x={l.w / 2} y={ed.label ? 30 : 16} textAnchor="middle" fill="#71819e" fontSize={10.5} fontFamily={FONT}>
+            <text x={l.w / 2} y={ed.label ? 30 : 16} textAnchor="middle" fill="var(--c-71819e)" fontSize={10.5} fontFamily={FONT}>
               {truncate(`[${ed.technology}]`, l.w - 12, `10.5px ${FONT}`)}
             </text>
           )}
@@ -487,14 +487,14 @@ function EdgeShape({ e, state, step }: { e: PlacedEdge; state: 'normal' | 'hi' |
       )}
       {kind === 'context-map' && pts.length > 1 && (
         <>
-          <EndBadge pts={pts} labels={ed.upstream ?? []} color={state === 'dim' ? '#475569' : '#f8c76b'} />
-          <EndBadge pts={[...pts].reverse()} labels={ed.downstream ?? []} color={state === 'dim' ? '#475569' : '#93c5fd'} />
+          <EndBadge pts={pts} labels={ed.upstream ?? []} color={state === 'dim' ? 'var(--c-475569)' : 'var(--c-f8c76b)'} />
+          <EndBadge pts={[...pts].reverse()} labels={ed.downstream ?? []} color={state === 'dim' ? 'var(--c-475569)' : 'var(--c-93c5fd)'} />
         </>
       )}
       {step?.map((s, i) => (
         <g key={s} transform={`translate(${(l ? l.x : anchor.x) - 12 + i * 22}, ${(l ? l.y : anchor.y) - 12})`}>
           <circle r={11} cx={0} cy={0} fill={FLOW} />
-          <text textAnchor="middle" y={4} fontSize={11} fontWeight={800} fill="#1a1405" fontFamily={FONT}>
+          <text textAnchor="middle" y={4} fontSize={11} fontWeight={800} fill="var(--c-1a1405)" fontFamily={FONT}>
             {s}
           </text>
         </g>
@@ -585,9 +585,11 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, 
       bg.setAttribute('y', String(-pad));
       bg.setAttribute('width', String(layout.width + pad * 2));
       bg.setAttribute('height', String(layout.height + pad * 2));
-      bg.setAttribute('fill', '#0b1020');
+      bg.setAttribute('fill', 'var(--c-0b1020)');
       clone.insertBefore(bg, clone.firstChild);
-      return new XMLSerializer().serializeToString(clone);
+      // A standalone SVG has no stylesheet, so bake in the current theme's colours.
+      const css = getComputedStyle(document.documentElement);
+      return new XMLSerializer().serializeToString(clone).replace(/var\((--[\w-]+)\)/g, (_, v) => css.getPropertyValue(v).trim());
     },
   }));
 
@@ -622,13 +624,17 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, 
   const onPointerDown = (ev: React.PointerEvent) => {
     if (ev.button !== 0) return;
     drag.current = { x: ev.clientX, y: ev.clientY, tx: t.x, ty: t.y, moved: false };
-    (ev.currentTarget as Element).setPointerCapture(ev.pointerId);
   };
   const onPointerMove = (ev: React.PointerEvent) => {
     const d = drag.current;
     if (!d) return;
     const dx = ev.clientX - d.x, dy = ev.clientY - d.y;
-    if (Math.abs(dx) + Math.abs(dy) > 3) d.moved = true;
+    if (!d.moved && Math.abs(dx) + Math.abs(dy) > 3) {
+      d.moved = true;
+      // Capture only once panning starts: capturing on pointerdown retargets
+      // the click to the svg, so nodes never see their click or double-click.
+      (ev.currentTarget as Element).setPointerCapture(ev.pointerId);
+    }
     if (d.moved) {
       setAnimating(false);
       setT((cur) => ({ ...cur, x: d.tx + dx, y: d.ty + dy }));
@@ -650,7 +656,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, 
     >
       <defs>
         <pattern id="dots" width={24} height={24} patternUnits="userSpaceOnUse" patternTransform={`translate(${t.x},${t.y}) scale(${t.k})`}>
-          <circle cx={1} cy={1} r={1} fill="#1d2840" />
+          <circle cx={1} cy={1} r={1} fill="var(--c-1d2840)" />
         </pattern>
         {(
           [
@@ -671,7 +677,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, 
           ] as const
         ).map(([id, c]) => (
           <marker key={id} id={`arrow-${id}`} viewBox="0 0 12 12" refX={11} refY={6} markerWidth={11} markerHeight={11} orient="auto-start-reverse" markerUnits="userSpaceOnUse">
-            <path d="M1,1 L11,6 L1,11 Z" fill="#0b1020" stroke={c} strokeWidth={1.4} strokeLinejoin="round" />
+            <path d="M1,1 L11,6 L1,11 Z" fill="var(--c-0b1020)" stroke={c} strokeWidth={1.4} strokeLinejoin="round" />
           </marker>
         ))}
       </defs>

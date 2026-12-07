@@ -6,7 +6,7 @@ use crate::state::{InterpreterMode, Segment, Session, Settings};
 use crate::{git, llm, workspace};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path as AxPath, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -22,6 +22,7 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
+use tower_http::set_header::SetResponseHeader;
 
 pub type Shared = Arc<Mutex<Session>>;
 
@@ -93,7 +94,11 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     match find_web_dir(opts.web_dir) {
         Some(dir) => {
             let index = dir.join("index.html");
-            app = app.fallback_service(ServeDir::new(&dir).fallback(ServeFile::new(index)));
+            // Without Cache-Control, browsers cache index.html by guesswork and
+            // keep loading an old build after `npm run build`. Revalidate instead.
+            let files = ServeDir::new(&dir).fallback(ServeFile::new(index));
+            let files = SetResponseHeader::overriding(files, header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+            app = app.fallback_service(files);
         }
         None => {
             eprintln!("web UI not built: run `npm install && npm run build` in web/ (API still available)");

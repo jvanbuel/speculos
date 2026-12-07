@@ -347,7 +347,7 @@ export function VoicePanel({ model, settings, transcript, suggestions }: { model
           {session.current ? 'Leave' : 'Join'}
         </button>
       </div>
-      <div className="voice-status muted small">{status === 'idle' ? 'Voice is processed locally by the speculos voice service.' : status}</div>
+      <div className="voice-status muted small">{status === 'idle' ? 'Voice is processed locally by the speculOS voice service.' : status}</div>
 
       {settings && (
         <div className="voice-settings">

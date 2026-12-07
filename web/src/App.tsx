@@ -56,6 +56,11 @@ export default function App() {
   const [viewKey, setViewKey] = useState(viewFromHash);
   const [lens, setLens] = useState<Lens>('all');
   const [colorBy, setColorBy] = useState<ColorBy>(() => (localStorage.getItem('speculos.colorBy') as ColorBy) ?? 'context');
+  const [theme, setTheme] = useState(() => localStorage.getItem('speculos.theme') ?? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'));
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('speculos.theme', theme);
+  }, [theme]);
   const [group, setGroup] = useState(() => localStorage.getItem('speculos.group') === 'context');
   const [view, setView] = useState<View | null>(null);
   const [layout, setLayout] = useState<Layout | null>(null);
@@ -234,10 +239,10 @@ export default function App() {
       <header className="topbar">
         <div className="brand">
           <svg width="22" height="22" viewBox="0 0 32 32">
-            <circle cx="16" cy="16" r="10" fill="none" stroke="#a78bfa" strokeWidth="2.6" />
-            <circle cx="16" cy="16" r="4" fill="#60a5fa" />
+            <circle cx="16" cy="16" r="10" fill="none" stroke="var(--c-a78bfa)" strokeWidth="2.6" />
+            <circle cx="16" cy="16" r="4" fill="var(--c-60a5fa)" />
           </svg>
-          <span>speculos</span>
+          <span>speculOS</span>
         </div>
         <div className="model-name" title={file}>
           {model?.name ?? '…'}
@@ -280,6 +285,9 @@ export default function App() {
         <button className="icon-btn" disabled={!undoable.redo || !!rev} title="Redo (⇧⌘Z)" onClick={() => api.redo()}>↷</button>
         <button className="icon-btn" title="Download SVG" onClick={downloadSvg}>⤓</button>
         <button className="icon-btn" title="Copy as Mermaid C4" onClick={copyMermaid}>M</button>
+        <button className="icon-btn" title={theme === 'light' ? 'Dark mode' : 'Light mode'} onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}>
+          {theme === 'light' ? '☾' : '☀'}
+        </button>
         <span className={`conn ${connected ? 'up' : 'down'}`} title={connected ? 'Live' : 'Disconnected'} />
       </header>
 
@@ -288,7 +296,7 @@ export default function App() {
         <div className="views">
           {views.map((v) => (
             <a key={v.view} className={`view-link${v.view === viewKey ? ' active' : ''}`} style={{ paddingLeft: 12 + v.depth * 14 }} onClick={() => navigate(v.view)}>
-              <Icon name={v.view === 'landscape' ? 'system' : v.view.startsWith('context') ? 'topic' : v.view.startsWith('containers') ? 'service' : 'component'} size={13} color="#7c8aa5" />
+              <Icon name={v.view === 'landscape' ? 'system' : v.view.startsWith('context') ? 'topic' : v.view.startsWith('containers') ? 'service' : 'component'} size={13} color="var(--c-7c8aa5)" />
               {v.title}
             </a>
           ))}
@@ -300,7 +308,7 @@ export default function App() {
               {dviews.map((v) => (
                 <a key={v.view} className={`view-link${v.view === viewKey ? ' active' : ''}`} style={{ paddingLeft: 12 + v.depth * 14 }} onClick={() => navigate(v.view)}>
                   {v.depth === 0 ? (
-                    <Icon name="map" size={13} color="#7c8aa5" />
+                    <Icon name="map" size={13} color="var(--c-7c8aa5)" />
                   ) : (
                     <i className="ctx-dot" style={{ background: paint.contexts.get(v.view.slice(7)) }} />
                   )}
@@ -323,7 +331,7 @@ export default function App() {
                     setFlowStep(flowId === f.id ? 0 : 1);
                   }}
                 >
-                  <Icon name="queue" size={13} color="#fbbf24" />
+                  <Icon name="queue" size={13} color="var(--c-fbbf24)" />
                   {f.name}
                 </a>
               ))}
@@ -360,7 +368,7 @@ export default function App() {
         {flow && (
           <div className="flow-bar">
             <div className="flow-name">
-              <Icon name="queue" size={14} color="#fbbf24" /> {flow.name}
+              <Icon name="queue" size={14} color="var(--c-fbbf24)" /> {flow.name}
             </div>
             <button className="icon-btn" onClick={() => setFlowStep((s) => Math.max(1, s - 1))}>‹</button>
             <div className="flow-step">
@@ -400,10 +408,10 @@ export default function App() {
                 ))}
                 <span className="sep" />
                 <span>
-                  <svg width="26" height="10"><line x1="0" y1="5" x2="18" y2="5" stroke="#8b9ab5" strokeWidth="1.6" /><path d="M18,1 L25,5 L18,9 Z" fill="#0b1020" stroke="#8b9ab5" strokeWidth="1.2" /></svg>is a
+                  <svg width="26" height="10"><line x1="0" y1="5" x2="18" y2="5" stroke="var(--c-8b9ab5)" strokeWidth="1.6" /><path d="M18,1 L25,5 L18,9 Z" fill="var(--c-0b1020)" stroke="var(--c-8b9ab5)" strokeWidth="1.2" /></svg>is a
                 </span>
                 <span>
-                  <svg width="26" height="6"><line x1="0" y1="3" x2="26" y2="3" stroke="#b9a3ff" strokeWidth="1.6" strokeDasharray="2 4" strokeLinecap="round" /></svg>translation
+                  <svg width="26" height="6"><line x1="0" y1="3" x2="26" y2="3" stroke="var(--c-b9a3ff)" strokeWidth="1.6" strokeDasharray="2 4" strokeLinecap="round" /></svg>translation
                 </span>
               </>
             )}
@@ -432,13 +440,13 @@ export default function App() {
           )}
           <span className="sep" />
           <span>
-            <svg width="26" height="6"><line x1="0" y1="3" x2="26" y2="3" stroke="#8b9ab5" strokeWidth="1.6" /></svg>sync
+            <svg width="26" height="6"><line x1="0" y1="3" x2="26" y2="3" stroke="var(--c-8b9ab5)" strokeWidth="1.6" /></svg>sync
           </span>
           <span>
-            <svg width="26" height="6"><line x1="0" y1="3" x2="26" y2="3" stroke="#8b9ab5" strokeWidth="1.6" strokeDasharray="5 4" /></svg>async
+            <svg width="26" height="6"><line x1="0" y1="3" x2="26" y2="3" stroke="var(--c-8b9ab5)" strokeWidth="1.6" strokeDasharray="5 4" /></svg>async
           </span>
           <span>
-            <svg width="26" height="6"><line x1="0" y1="3" x2="26" y2="3" stroke="#8b9ab5" strokeWidth="1.6" strokeDasharray="1.5 4" strokeLinecap="round" /></svg>data
+            <svg width="26" height="6"><line x1="0" y1="3" x2="26" y2="3" stroke="var(--c-8b9ab5)" strokeWidth="1.6" strokeDasharray="1.5 4" strokeLinecap="round" /></svg>data
           </span>
           <span>
             <i className="ring" style={{ borderColor: STATUS.proposed }} />
