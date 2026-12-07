@@ -31,6 +31,9 @@ pub struct ElementPatch {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub technology: Option<String>,
+    /// Logo: a technology name or an image URL (empty clears).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -485,6 +488,7 @@ pub fn apply_op(model: &mut Model, op: &Op) -> Result<Change, OpError> {
             apply_opt(&mut e.archetype, &set.archetype.as_ref().map(|a| a.to_lowercase()));
             apply_opt(&mut e.description, &set.description);
             apply_opt(&mut e.technology, &set.technology);
+            apply_opt(&mut e.icon, &set.icon);
             apply_opt(&mut e.team, &set.team);
             if let Some(s) = set.status {
                 e.status = s;

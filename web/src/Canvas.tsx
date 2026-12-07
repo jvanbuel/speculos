@@ -1,5 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Glyph } from './icons';
+import { LogoMark, logoFor } from './logos';
 import { DESC_LINE, FONT, KIND_Y, NAME_Y, TECH_Y, descStart, hasLexicon, lexiconY, measure, shapeTop, type Layout, type PlacedEdge, type PlacedNode, type Point } from './layout';
 import { accent, STATUS, SUBDOMAIN_LABEL, TERM_LABEL, type Paint } from './theme';
 import { archetypeOf, type FlowHighlight, type SubdomainType, type TermKind, type ViewDiff } from './types';
@@ -68,10 +69,12 @@ function midpoint(pts: Point[]): Point {
   return pts[0];
 }
 
-function truncate(text: string, width: number, font: string): string {
-  if (measure(text, font) <= width) return text;
+/** Cut `text` with an ellipsis to fit `width`; `spacing` is extra px per character (letter-spacing). */
+function truncate(text: string, width: number, font: string, spacing = 0): string {
+  const w = (s: string) => measure(s, font) + s.length * spacing;
+  if (w(text) <= width) return text;
   let t = text;
-  while (t.length > 1 && measure(`${t}…`, font) > width) t = t.slice(0, -1);
+  while (t.length > 1 && w(`${t}…`) > width) t = t.slice(0, -1);
   return `${t}…`;
 }
 
@@ -261,6 +264,8 @@ function NodeShape({ p, color, selected, dim, onSelect, onZoom }: { p: PlacedNod
       ? n.kind.toUpperCase()
       : `${n.kind.toUpperCase()} · ${type.toUpperCase()}`;
   const badge = status !== 'existing' ? status.toUpperCase() : null;
+  const badgeW = badge ? measure(badge, `700 9px ${FONT}`) + 14 : 0;
+  const logo = logoFor(n);
   const gid = `g-${n.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
   return (
     <g
@@ -304,7 +309,7 @@ function NodeShape({ p, color, selected, dim, onSelect, onZoom }: { p: PlacedNod
         {!(type === 'person' || type === 'team' || type === 'role') && (
           <g>
             <circle cx={28} cy={KIND_Y - 4} r={13} fill={color} fillOpacity={0.14} />
-            <Glyph name={type} x={20} y={KIND_Y - 12} size={16} color={color} />
+            {logo ? <LogoMark logo={logo} x={20} y={KIND_Y - 12} size={16} color={color} /> : <Glyph name={type} x={20} y={KIND_Y - 12} size={16} color={color} />}
           </g>
         )}
         <text
@@ -316,7 +321,7 @@ function NodeShape({ p, color, selected, dim, onSelect, onZoom }: { p: PlacedNod
           letterSpacing="0.09em"
           fontFamily={FONT}
         >
-          {kindLabel}
+          {truncate(kindLabel, p.w - (type === 'person' || type === 'team' || type === 'role' ? 32 : 66) - (badge ? badgeW + 20 : 0), `600 9.5px ${FONT}`, 9.5 * 0.09)}
         </text>
         {badge && (
           <g transform={`translate(${p.w - 14 - measure(badge, `700 9px ${FONT}`) - 14}, ${KIND_Y - 13})`}>

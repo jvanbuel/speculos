@@ -140,6 +140,8 @@ pub struct ViewNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub technology: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<String>,
     #[serde(default)]
     pub status: Status,
@@ -204,6 +206,7 @@ impl ViewNode {
             archetype: e.archetype.clone(),
             description: e.description.clone(),
             technology: e.technology.clone(),
+            icon: e.icon.clone(),
             team: e.team.clone(),
             status: e.status,
             external: e.external,
@@ -644,6 +647,7 @@ fn context_node(model: &Model, c: &BoundedContext) -> ViewNode {
         name: c.name.clone(),
         archetype: Some(c.subdomain.as_str().into()),
         description: c.description.clone(),
+        icon: None,
         technology: if elements.is_empty() { None } else { Some(elements.join(", ")) },
         team: c.team.clone(),
         status: Status::Existing,
@@ -728,6 +732,7 @@ fn term_node(model: &Model, t: &Term, external: bool) -> ViewNode {
         name: t.name.clone(),
         archetype: Some(t.kind.as_str().into()),
         description: t.definition.clone(),
+        icon: None,
         technology: if external {
             t.context.as_deref().and_then(|c| model.context(c)).map(|c| c.name.clone())
         } else if facts.is_empty() {

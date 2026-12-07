@@ -208,6 +208,7 @@ fn node_fields(a: &ViewNode, b: &ViewNode) -> Vec<FieldChange> {
     cmp("name", Some(a.name.clone()), Some(b.name.clone()));
     cmp("type", text(&a.archetype), text(&b.archetype));
     cmp("technology", text(&a.technology), text(&b.technology));
+    cmp("logo", text(&a.icon), text(&b.icon));
     cmp("description", text(&a.description), text(&b.description));
     cmp("team", text(&a.team), text(&b.team));
     cmp(

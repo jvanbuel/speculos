@@ -39,7 +39,10 @@ that matches; it drives the shape and icon.
 
 Every element can have `description` (one sentence, what it does and why),
 `technology`, `team`, `status` (`existing`, `proposed`, `deprecated`,
-`removed`) and `tags`.
+`removed`) and `tags`. Systems, containers and components show a logo picked
+from `technology` (`Python`, `PostgreSQL`, `Databricks`, ...). Set `icon`
+(CLI: `update --logo`) to a technology name or an image URL to choose another
+one; an empty value clears it.
 
 Relationships have a `label` (a verb phrase: "Places orders", "Reads
 settings from"), `technology` ("JSON/HTTPS", "SQL", "Kafka") and

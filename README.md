@@ -29,6 +29,7 @@ derived, checked and styled instead of drawn:
 | | What it adds | Why it matters |
 |---|---|---|
 | **Typed elements** | Every container or component has an *archetype*: `service`, `webapp`, `database`, `queue`, `topic`, `function`, `gateway`, `repository`, `worker`, … | Shapes and icons carry meaning: a cylinder is always storage, a pipe always a queue. The vocabulary is small and shared, and the linter keeps it that way. |
+| **Logos** | Picked from `technology` (`Python`, `PostgreSQL`, `Databricks`, from the [Simple Icons](https://simpleicons.org) set). Set `icon` to another technology name or an image URL | You see the stack without reading every label. |
 | **Typed relationships** | `interaction: sync \| async \| data`, plus label and technology | Request/response, messaging and data flow look different (solid, animated dashes, dots). |
 | **Lifecycle** | `status: existing \| proposed \| deprecated \| removed` | One model holds both the as-is and the to-be. The **As-is / To-be** lens shows either. |
 | **Ownership** | `team` | **Colour by team** shows Conway's law at a glance. |
@@ -375,6 +376,7 @@ elements:
     name: Orders DB
     type: database
     technology: PostgreSQL
+    icon: postgresql     # optional: picked from technology anyway; or an image URL
 relationships:
 - from: order-service
   to: orders-db

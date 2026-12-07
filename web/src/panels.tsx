@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api';
 import { Icon } from './icons';
+import { LOGO_NAMES, LogoMark, logoFor } from './logos';
 import { ContextInspector, highlight, lexicon, TermInspector } from './language';
 import { accent, speakerColor, type Paint } from './theme';
 import { ARCHETYPES, archetypeOf, type Element, type Issue, type Kind, type Model, type Segment, type Settings, type Status, type Suggestion } from './types';
@@ -139,6 +140,39 @@ function Field({ label, value, onCommit, multiline, placeholder }: { label: stri
   );
 }
 
+/** Logo: a technology name (with suggestions from the bundled brands) or an image URL. */
+function LogoField({ e, onCommit }: { e: Element; onCommit: (v: string) => void }) {
+  const [v, setV] = useState(e.icon ?? '');
+  useEffect(() => setV(e.icon ?? ''), [e.icon]);
+  const logo = logoFor({ ...e, icon: v });
+  const auto = !v.trim() && logo?.kind === 'icon' ? logo.slug : null;
+  const commit = () => v !== (e.icon ?? '') && onCommit(v);
+  return (
+    <label className="field">
+      <span>Logo</span>
+      <div className="logo-field">
+        <svg width={20} height={20} viewBox="0 0 20 20" aria-hidden>
+          {logo && <LogoMark logo={logo} x={2} y={2} size={16} color="currentColor" />}
+        </svg>
+        <input
+          value={v}
+          list="logo-names"
+          placeholder={auto ? `${auto} (from technology)` : 'python, postgresql, or an image URL'}
+          onChange={(ev) => setV(ev.target.value)}
+          onBlur={commit}
+          onKeyDown={(ev) => ev.key === 'Enter' && (ev.target as HTMLInputElement).blur()}
+        />
+      </div>
+      {v.trim() && !logo && <span className="field-hint">No logo called “{v.trim()}”. Use a name from the list or an image URL.</span>}
+      <datalist id="logo-names">
+        {LOGO_NAMES.map((n) => (
+          <option key={n} value={n} />
+        ))}
+      </datalist>
+    </label>
+  );
+}
+
 export function Inspector({
   model,
   id,
@@ -203,6 +237,7 @@ export function Inspector({
         </label>
       </div>
       <Field label="Technology" value={e.technology} placeholder="e.g. Rust, axum" onCommit={(v) => update({ technology: v })} />
+      {e.kind !== 'person' && <LogoField e={e} onCommit={(v) => update({ icon: v })} />}
       <Field label="Description" value={e.description} multiline onCommit={(v) => update({ description: v })} />
       {(model.contexts ?? []).length > 0 && e.kind !== 'person' && (
         <label className="field">

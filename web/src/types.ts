@@ -12,6 +12,8 @@ export interface Element {
   type?: string;
   description?: string;
   technology?: string;
+  /** Logo: a technology name or an image URL. */
+  icon?: string;
   team?: string;
   status?: Status;
   external?: boolean;

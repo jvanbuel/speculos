@@ -183,6 +183,10 @@ pub struct Element {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub technology: Option<String>,
+    /// A logo: a technology name such as `python` (optionally `tech:python`) or
+    /// an image URL. Without one, a logo is looked up from `technology`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<String>,
     #[serde(default, skip_serializing_if = "Status::is_default")]
@@ -207,6 +211,7 @@ impl Element {
             archetype: None,
             description: None,
             technology: None,
+            icon: None,
             team: None,
             status: Status::Existing,
             external: false,

@@ -51,6 +51,8 @@ struct FileElement {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     technology: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     team: Option<String>,
     #[serde(default, skip_serializing_if = "Status::is_default")]
     status: Status,
@@ -219,6 +221,7 @@ fn flatten(out: &mut Vec<Element>, fe: FileElement, parent: Option<String>) {
         archetype: fe.archetype,
         description: fe.description,
         technology: fe.technology,
+        icon: fe.icon,
         team: fe.team,
         status: fe.status,
         external: fe.external,
@@ -242,6 +245,7 @@ fn nest(model: &Model, parent: Option<&str>) -> Vec<FileElement> {
             name: e.name.clone(),
             archetype: e.archetype.clone(),
             technology: e.technology.clone(),
+            icon: e.icon.clone(),
             team: e.team.clone(),
             status: e.status,
             external: e.external,

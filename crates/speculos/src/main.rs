@@ -170,6 +170,9 @@ enum Cmd {
         archetype: Option<String>,
         #[arg(long)]
         tech: Option<String>,
+        /// Logo: a technology name (`python`, `postgresql`) or an image URL; empty clears
+        #[arg(long)]
+        logo: Option<String>,
         #[arg(long, short = 'd')]
         desc: Option<String>,
         #[arg(long)]
@@ -664,6 +667,7 @@ async fn run() -> Result<()> {
             name,
             archetype,
             tech,
+            logo,
             desc,
             team,
             status,
@@ -675,6 +679,7 @@ async fn run() -> Result<()> {
                 archetype,
                 description: desc,
                 technology: tech,
+                icon: logo,
                 team,
                 status: parse_opt::<Status>(status)?,
                 external,
