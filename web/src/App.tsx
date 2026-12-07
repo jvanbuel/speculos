@@ -5,10 +5,11 @@ import { Icon } from './icons';
 import { layoutView, type Layout } from './layout';
 import { LanguagePanel } from './language';
 import { ChatPanel } from './chat';
+import { Search } from './search';
 import { diffMarks, HistoryPanel } from './history';
-import { Inspector, Issues, Outline, VoicePanel } from './panels';
+import { Inspector, inGroup, Issues, Outline, Section, VoicePanel, type OutlineGroup } from './panels';
 import { LEVEL, EXTERNAL, STATUS, SUBDOMAIN_LABEL, TERM_COLORS, TERM_LABEL, makePaint, type ColorBy } from './theme';
-import type { Issue, Lens, Model, Segment, Settings, Suggestion, View } from './types';
+import type { Element, Issue, Lens, Model, Segment, Settings, Suggestion, Term, View } from './types';
 
 function viewFromHash(): string {
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, ''));
@@ -54,6 +55,13 @@ export default function App() {
   const [connected, setConnected] = useState(false);
   const [file, setFile] = useState('');
   const [toast, setToast] = useState<string | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [widths, setWidths] = useState<{ left: number; right: number }>(() => {
+    const saved = JSON.parse(localStorage.getItem('speculos.widths') ?? 'null');
+    return saved ?? DEFAULT_WIDTH;
+  });
+  useEffect(() => localStorage.setItem('speculos.widths', JSON.stringify(widths)), [widths]);
+  const [focus, setFocus] = useState<{ id: string; view: string; n: number } | null>(null);
 
   const [viewKey, setViewKey] = useState(viewFromHash);
   const [lens, setLens] = useState<Lens>('all');
@@ -186,12 +194,19 @@ export default function App() {
   // Keyboard shortcuts.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        return setSearching((s) => !s);
+      }
       const typing = (e.target as HTMLElement).closest('input, textarea, select');
       if (typing) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         if (rev) return;
         e.preventDefault();
         (e.shiftKey ? api.redo() : api.undo()).catch(() => {});
+      } else if (e.key === '/') {
+        e.preventDefault();
+        setSearching(true);
       } else if (e.key === 'Escape') setSelected(null);
       else if (e.key === 'f') canvas.current?.fit();
       else if (e.key === 'Backspace' && view?.parentView) navigate(view.parentView);
@@ -227,6 +242,36 @@ export default function App() {
     else if (e.kind === 'container') navigate(`components:${id}`);
   };
 
+  // Search results: open the view an element or term is drawn in, then select it.
+  const reveal = (view: string, id: string) => {
+    navigate(view);
+    setSelected(id);
+    setTab('inspect');
+    setFocus((f) => ({ id, view, n: (f?.n ?? 0) + 1 }));
+  };
+  const revealElement = (e: Element) =>
+    reveal(e.kind === 'container' ? `containers:${e.parent}` : e.kind === 'component' ? `components:${e.parent}` : 'landscape', e.id);
+  const revealTerm = (t: Term) => reveal(t.context ? `domain:${t.context}` : 'contextmap', t.id);
+
+  // The chat agent's `show` tool: like search, plus an explicit view. Returns
+  // what happened, so the agent cannot report a selection that failed.
+  const show = (target?: string, id?: string): string => {
+    if (!id) {
+      if (target) navigate(target);
+      return target ? `opened ${target}` : 'nothing to show';
+    }
+    const e = model?.elements.find((x) => x.id === id);
+    const t = model?.terms?.find((x) => x.id === id);
+    const c = model?.contexts?.find((x) => x.id === id);
+    if (!e && !t && !c) return `nothing has the id "${id}"; use an id from \`speculos show\``;
+    if (target) reveal(target, id);
+    else if (view?.key === viewKey && layout?.nodes.some((n) => n.node.id === id)) reveal(viewKey, id);
+    else if (e) revealElement(e);
+    else if (t) revealTerm(t);
+    else reveal('contextmap', id);
+    return `showing ${id}`;
+  };
+
   const downloadSvg = () => {
     const svg = canvas.current?.exportSvg();
     if (!svg) return;
@@ -243,7 +288,9 @@ export default function App() {
   };
 
   return (
-    <div className="app">
+    <div className="app" style={{ '--left-w': `${widths.left}px`, '--right-w': `${widths.right}px` } as React.CSSProperties}>
+      <ResizeHandle side="left" onWidth={(w) => setWidths((s) => ({ ...s, left: w }))} />
+      <ResizeHandle side="right" onWidth={(w) => setWidths((s) => ({ ...s, right: w }))} />
       <header className="topbar">
         <div className="brand">
           <svg width="22" height="22" viewBox="0 0 32 32">
@@ -289,6 +336,9 @@ export default function App() {
             contexts
           </button>
         )}
+        <button className="search-btn" title="Search (⌘K)" onClick={() => setSearching(true)}>
+          Search<kbd>⌘K</kbd>
+        </button>
         <button className="icon-btn" disabled={!undoable.undo || !!rev} title="Undo (⌘Z)" onClick={() => api.undo()}>↶</button>
         <button className="icon-btn" disabled={!undoable.redo || !!rev} title="Redo (⇧⌘Z)" onClick={() => api.redo()}>↷</button>
         <button className="icon-btn" title="Download SVG" onClick={downloadSvg}>⤓</button>
@@ -300,35 +350,51 @@ export default function App() {
       </header>
 
       <aside className="left">
-        <div className="section-title">Views</div>
-        <div className="views">
-          {views.map((v) => (
-            <a key={v.view} className={`view-link${v.view === viewKey ? ' active' : ''}`} style={{ paddingLeft: 12 + v.depth * 14 }} onClick={() => navigate(v.view)}>
-              <Icon name={v.view === 'landscape' ? 'system' : v.view.startsWith('context') ? 'topic' : v.view.startsWith('containers') ? 'service' : 'component'} size={13} color="var(--c-7c8aa5)" />
-              {v.title}
+        <div className="views overview">
+          <a className={`view-link${viewKey === 'landscape' ? ' active' : ''}`} onClick={() => navigate('landscape')}>
+            <Icon name="system" size={13} color="var(--c-7c8aa5)" />
+            System landscape
+          </a>
+          {hasContexts && (
+            <a className={`view-link${viewKey === 'contextmap' ? ' active' : ''}`} onClick={() => navigate('contextmap')}>
+              <Icon name="map" size={13} color="var(--c-7c8aa5)" />
+              Context map
             </a>
-          ))}
+          )}
         </div>
-        {dviews.length > 0 && (
-          <>
-            <div className="section-title">Domain</div>
+        {model &&
+          (
+            [
+              ['own', 'Systems', true],
+              ['people', 'People', false],
+              ['external', 'External systems', false],
+            ] as [OutlineGroup, string, boolean][]
+          ).map(([g, title, open]) => {
+            const count = model.elements.filter((e) => !e.parent && inGroup(e, g)).length;
+            return (
+              count > 0 && (
+                <Section key={g} id={g === 'own' ? 'model' : g} title={title} count={count} defaultOpen={open}>
+                  <Outline group={g} model={model} selected={selected} viewKey={viewKey} paint={paint} onSelect={(id) => (setSelected(id), setTab('inspect'))} onOpen={openElement} onNavigate={navigate} />
+                </Section>
+              )
+            );
+          })}
+        {hasContexts && (
+          <Section id="domain" title="Bounded contexts" count={model?.contexts?.length}>
             <div className="views">
-              {dviews.map((v) => (
-                <a key={v.view} className={`view-link${v.view === viewKey ? ' active' : ''}`} style={{ paddingLeft: 12 + v.depth * 14 }} onClick={() => navigate(v.view)}>
-                  {v.depth === 0 ? (
-                    <Icon name="map" size={13} color="var(--c-7c8aa5)" />
-                  ) : (
+              {dviews
+                .filter((v) => v.depth > 0)
+                .map((v) => (
+                  <a key={v.view} className={`view-link${v.view === viewKey ? ' active' : ''}`} onClick={() => navigate(v.view)}>
                     <i className="ctx-dot" style={{ background: paint.contexts.get(v.view.slice(7)) }} />
-                  )}
-                  {v.title}
-                </a>
-              ))}
+                    {v.title}
+                  </a>
+                ))}
             </div>
-          </>
+          </Section>
         )}
         {model && model.flows.length > 0 && (
-          <>
-            <div className="section-title">Flows</div>
+          <Section id="flows" title="Flows" count={model.flows.length}>
             <div className="views">
               {model.flows.map((f) => (
                 <a
@@ -344,14 +410,12 @@ export default function App() {
                 </a>
               ))}
             </div>
-          </>
+          </Section>
         )}
-        <div className="section-title">Model</div>
-        {model && <Outline model={model} selected={selected} paint={paint} onSelect={(id) => (setSelected(id), setTab('inspect'))} onOpen={openElement} />}
       </aside>
 
       <main className="stage">
-        <Canvas ref={canvas} layout={layout} layoutKey={view?.key} viewKey={viewKey} paint={paint} selected={selected} flow={view?.flow} flowStep={flowStep} marks={rev ? diffMarks(revState?.diff ?? null) : undefined} onSelect={setSelected} onZoom={navigate} />
+        <Canvas ref={canvas} layout={layout} layoutKey={view?.key} viewKey={viewKey} paint={paint} selected={selected} flow={view?.flow} flowStep={flowStep} marks={rev ? diffMarks(revState?.diff ?? null) : undefined} onSelect={setSelected} onZoom={navigate} focus={focus} />
         {view && (
           <div className="view-title">
             <h1>{view.title}</h1>
@@ -463,6 +527,16 @@ export default function App() {
         </div>
         )}
         {toast && <div className="toast">{toast}</div>}
+        <Search
+          open={searching}
+          onOpenChange={setSearching}
+          model={model}
+          views={[...views, ...dviews]}
+          onView={navigate}
+          onElement={revealElement}
+          onTerm={revealTerm}
+          onFlow={(id) => (setFlowId(id), setFlowStep(1))}
+        />
       </main>
 
       <aside className="right">
@@ -501,11 +575,33 @@ export default function App() {
           {/* Kept mounted so the conversation survives switching tabs. */}
           {agentUrl && (
             <div className="chat-wrap" hidden={tab !== 'chat'}>
-              <ChatPanel url={agentUrl} view={viewKey} viewTitle={view?.title} selected={selectedInfo} lens={lens} rev={rev} onNavigate={navigate} onSelect={setSelected} onError={flash} />
+              <ChatPanel url={agentUrl} view={viewKey} viewTitle={view?.title} selected={selectedInfo} lens={lens} rev={rev} onShow={show} onError={flash} />
             </div>
           )}
         </div>
       </aside>
     </div>
+  );
+}
+
+const DEFAULT_WIDTH = { left: 248, right: 380 };
+
+/** A drag handle on a side panel's inner edge. Double-click resets the width. */
+function ResizeHandle({ side, onWidth }: { side: 'left' | 'right'; onWidth: (w: number) => void }) {
+  const [on, setOn] = useState(false);
+  const width = (x: number) => {
+    const w = side === 'left' ? x : window.innerWidth - x;
+    // Keep the canvas usable: at most 60% of the window per panel.
+    return Math.round(Math.max(200, Math.min(w, window.innerWidth * 0.6)));
+  };
+  return (
+    <div
+      className={`resize resize-${side}${on ? ' on' : ''}`}
+      title="Drag to resize, double-click to reset"
+      onPointerDown={(e) => (e.currentTarget.setPointerCapture(e.pointerId), setOn(true))}
+      onPointerMove={(e) => on && onWidth(width(e.clientX))}
+      onPointerUp={() => setOn(false)}
+      onDoubleClick={() => onWidth(DEFAULT_WIDTH[side])}
+    />
   );
 }

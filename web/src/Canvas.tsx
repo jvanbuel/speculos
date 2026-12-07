@@ -22,6 +22,8 @@ interface Props {
   marks?: Record<string, 'added' | 'changed'>;
   onSelect: (id: string | null) => void;
   onZoom: (view: string) => void;
+  /** Centre and highlight node `id` once `view` is laid out; `n` makes each request new. */
+  focus?: { id: string; view: string; n: number } | null;
 }
 
 interface Transform {
@@ -503,11 +505,15 @@ function EdgeShape({ e, state, step }: { e: PlacedEdge; state: 'normal' | 'hi' |
   );
 }
 
-export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, layoutKey, viewKey, paint, selected, flow, flowStep, marks, onSelect, onZoom }, ref) {
+export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, layoutKey, viewKey, paint, selected, flow, flowStep, marks, onSelect, onZoom, focus }, ref) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [t, setT] = useState<Transform>({ x: 0, y: 0, k: 1 });
   const [animating, setAnimating] = useState(false);
   const [hover, setHover] = useState<string | null>(null);
+  // A node highlighted as if hovered, after search jumped to it.
+  const [spot, setSpot] = useState<string | null>(null);
+  const lit = hover ?? spot;
+  const focused = useRef(0);
   const drag = useRef<{ x: number; y: number; tx: number; ty: number; moved: boolean } | null>(null);
   const lastFitKey = useRef<string>('');
 
@@ -527,13 +533,32 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, 
     [layout],
   );
 
-  // Fit once per view, when the layout for that view has arrived.
+  useEffect(() => setSpot(null), [viewKey]);
+
+  // Once the layout for this view has arrived: centre a requested node, or
+  // else fit the view (once per view).
   useEffect(() => {
-    if (layout && layoutKey === viewKey && lastFitKey.current !== viewKey) {
+    if (!layout || layoutKey !== viewKey) return;
+    if (focus && focus.view === viewKey && focused.current !== focus.n) {
+      focused.current = focus.n;
+      const p = layout.nodes.find((x) => x.node.id === focus.id);
+      const svg = svgRef.current;
+      if (p && svg) {
+        lastFitKey.current = viewKey;
+        const { width, height } = svg.getBoundingClientRect();
+        const k = 1;
+        setAnimating(true);
+        setT({ k, x: width / 2 - (p.x + p.w / 2) * k, y: height / 2 - (p.y + p.h / 2) * k });
+        setTimeout(() => setAnimating(false), 450);
+        setSpot(focus.id);
+        return;
+      }
+    }
+    if (lastFitKey.current !== viewKey) {
       lastFitKey.current = viewKey;
       fit(true);
     }
-  }, [layout, layoutKey, viewKey, fit]);
+  }, [layout, layoutKey, viewKey, fit, focus]);
 
   useEffect(() => {
     const onResize = () => fit(false);
@@ -612,17 +637,18 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, 
   }, [flow, flowStep]);
 
   const connected = useMemo(() => {
-    if (!hover || !layout) return null;
-    const s = new Set<string>([hover]);
+    if (!lit || !layout) return null;
+    const s = new Set<string>([lit]);
     for (const e of layout.edges) {
-      if (e.edge.from === hover) s.add(e.edge.to);
-      if (e.edge.to === hover) s.add(e.edge.from);
+      if (e.edge.from === lit) s.add(e.edge.to);
+      if (e.edge.to === lit) s.add(e.edge.from);
     }
     return s;
-  }, [hover, layout]);
+  }, [lit, layout]);
 
   const onPointerDown = (ev: React.PointerEvent) => {
     if (ev.button !== 0) return;
+    setSpot(null);
     drag.current = { x: ev.clientX, y: ev.clientY, tx: t.x, ty: t.y, moved: false };
   };
   const onPointerMove = (ev: React.PointerEvent) => {
@@ -697,7 +723,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, 
                 : 'flow'
               : 'dim'
             : connected
-              ? connected.has(e.edge.from) && connected.has(e.edge.to) && (e.edge.from === hover || e.edge.to === hover)
+              ? connected.has(e.edge.from) && connected.has(e.edge.to) && (e.edge.from === lit || e.edge.to === lit)
                 ? 'hi'
                 : 'dim'
               : selected && (e.edge.from === selected || e.edge.to === selected)
@@ -708,7 +734,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, 
         {layout?.nodes
           .filter((p) => !p.node.isBoundary)
           .map((p) => (
-            <g key={p.node.id} className={marks?.[p.node.id] ? `mark-${marks[p.node.id]}` : undefined} onPointerEnter={() => setHover(p.node.id)} onPointerLeave={() => setHover((h) => (h === p.node.id ? null : h))}>
+            <g key={p.node.id} className={marks?.[p.node.id] ? `mark-${marks[p.node.id]}` : undefined} onPointerEnter={() => (setSpot(null), setHover(p.node.id))} onPointerLeave={() => setHover((h) => (h === p.node.id ? null : h))}>
               <NodeShape
                 p={p}
                 color={accent(p.node, paint)}

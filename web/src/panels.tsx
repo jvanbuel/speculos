@@ -10,44 +10,107 @@ const report = (e: unknown) => alert(e instanceof Error ? e.message : String(e))
 
 /* ---------------------------------------------------------------- outline */
 
+/** A sidebar section that folds away and remembers it. */
+export function Section({ id, title, count, defaultOpen = true, children }: { id: string; title: string; count?: number; defaultOpen?: boolean; children: React.ReactNode }) {
+  const key = `speculos.section.${id}`;
+  const [open, setOpen] = useState(() => (localStorage.getItem(key) ?? (defaultOpen ? '1' : '0')) === '1');
+  useEffect(() => localStorage.setItem(key, open ? '1' : '0'), [key, open]);
+  return (
+    <>
+      <div className="section-title fold" onClick={() => setOpen((o) => !o)}>
+        <span className="twisty">{open ? '▾' : '▸'}</span>
+        {title}
+        {count !== undefined && <span className="count">{count}</span>}
+      </div>
+      {open && children}
+    </>
+  );
+}
+
+/** The views an element opens: its context and containers, or its components. */
+function elementViews(e: Element, hasKids: boolean): { view: string; icon: string; title: string }[] {
+  if (e.kind === 'system' && !e.external) {
+    const out = [{ view: `context:${e.id}`, icon: 'topic', title: 'Context view' }];
+    if (hasKids) out.push({ view: `containers:${e.id}`, icon: 'service', title: 'Containers view' });
+    return out;
+  }
+  if (e.kind === 'container' && hasKids) return [{ view: `components:${e.id}`, icon: 'component', title: 'Components view' }];
+  return [];
+}
+
+/** Which top-level elements a tree shows. */
+export type OutlineGroup = 'own' | 'people' | 'external';
+export const inGroup = (e: Element, g: OutlineGroup) => (g === 'people' ? e.kind === 'person' : e.kind !== 'person' && (g === 'external') === !!e.external);
+
 export function Outline({
+  group,
   model,
   selected,
+  viewKey,
   paint,
   onSelect,
   onOpen,
+  onNavigate,
 }: {
+  group: OutlineGroup;
   model: Model;
   selected: string | null;
+  viewKey: string;
   paint: Paint;
   onSelect: (id: string) => void;
   onOpen: (id: string) => void;
+  onNavigate: (view: string) => void;
 }) {
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  // Folded by default; the path to the selection and to the open view unfolds.
+  const [unfolded, setUnfolded] = useState<Record<string, boolean>>({});
+  const byId = useMemo(() => new Map(model.elements.map((e) => [e.id, e])), [model]);
   const children = (p?: string) => model.elements.filter((e) => (e.parent ?? undefined) === p);
+  const onPath = useMemo(() => {
+    const s = new Set<string>();
+    const climb = (id?: string) => {
+      for (let e = id ? byId.get(id) : undefined; e?.parent; e = byId.get(e.parent)) s.add(e.parent);
+    };
+    climb(selected ?? undefined);
+    const subject = viewKey.split(':')[1];
+    if (subject && byId.has(subject)) (s.add(subject), climb(subject));
+    return s;
+  }, [selected, viewKey, byId]);
+
   const row = (e: Element, depth: number): React.ReactNode => {
     const kids = children(e.id);
-    const open = !collapsed[e.id];
+    const open = unfolded[e.id] ?? onPath.has(e.id);
+    const views = elementViews(e, kids.length > 0);
+    const current = views.some((v) => v.view === viewKey);
     return (
       <div key={e.id}>
         <div
-          className={`tree-row${selected === e.id ? ' active' : ''}`}
+          className={`tree-row${selected === e.id ? ' active' : ''}${current ? ' current' : ''}`}
           style={{ paddingLeft: 10 + depth * 14 }}
           onClick={() => onSelect(e.id)}
           onDoubleClick={() => onOpen(e.id)}
         >
-          <span className="twisty" onClick={(ev) => (ev.stopPropagation(), setCollapsed((c) => ({ ...c, [e.id]: open })))}>
+          <span className="twisty" onClick={(ev) => (ev.stopPropagation(), setUnfolded((u) => ({ ...u, [e.id]: !open })))}>
             {kids.length ? (open ? '▾' : '▸') : ''}
           </span>
           <Icon name={archetypeOf(e)} size={14} color={accent(e, paint)} />
           <span className={`tree-name${e.status === 'deprecated' ? ' strike' : ''}`}>{e.name}</span>
           {e.status && e.status !== 'existing' && <span className={`dot ${e.status}`} title={e.status} />}
+          {views.length > 0 && (
+            <span className="tree-views">
+              {views.map((v) => (
+                <button key={v.view} className={v.view === viewKey ? 'on' : ''} title={v.title} onClick={(ev) => (ev.stopPropagation(), onNavigate(v.view))}>
+                  <Icon name={v.icon} size={12} color="currentColor" />
+                </button>
+              ))}
+            </span>
+          )}
         </div>
         {open && kids.map((k) => row(k, depth + 1))}
       </div>
     );
   };
-  return <div className="tree">{children(undefined).map((e) => row(e, 0))}</div>;
+
+  return <div className="tree">{children(undefined).filter((e) => inGroup(e, group)).map((e) => row(e, 0))}</div>;
 }
 
 /* -------------------------------------------------------------- inspector */

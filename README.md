@@ -50,6 +50,8 @@ derived, checked and styled instead of drawn:
   open its components, with animated transitions; the layout eases into
   place when the model changes live;
 - flow playback with numbered steps; hovering highlights a node's neighbours;
+- search with ⌘K or `/`: jump to any element, view, bounded context, term or
+  flow;
 - exports to SVG, Mermaid and Structurizr DSL.
 
 | Flow playback | Live voice suggestions |

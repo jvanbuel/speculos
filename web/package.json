@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@copilotkit/react-core": "^1.91.0",
+    "cmdk": "^1.1.1",
     "elkjs": "^0.12.2",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",

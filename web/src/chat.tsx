@@ -13,8 +13,8 @@ interface Props {
   selected: { id: string; name: string; kind: string } | null;
   lens: string;
   rev: string | null;
-  onNavigate: (view: string) => void;
-  onSelect: (id: string | null) => void;
+  /** Open a view and/or select, centre and highlight a node; returns what happened. */
+  onShow: (view?: string, select?: string) => string;
   onError: (message: string) => void;
 }
 
@@ -26,7 +26,7 @@ export function ChatPanel({ url, onError, ...rest }: Props) {
   );
 }
 
-function Chat({ view, viewTitle, selected, lens, rev, onNavigate, onSelect }: Omit<Props, 'url' | 'onError'>) {
+function Chat({ view, viewTitle, selected, lens, rev, onShow }: Omit<Props, 'url' | 'onError'>) {
   useAgentContext({
     description: 'What the user is looking at in speculOS right now',
     value: { view, viewTitle: viewTitle ?? null, selected, lens, viewingOldRevision: rev },
@@ -37,28 +37,39 @@ function Chat({ view, viewTitle, selected, lens, rev, onNavigate, onSelect }: Om
   useFrontendTool(
     {
       name: 'show',
-      description: 'Show the user something in their speculOS window: open a view and/or select an element. Views are keys like "landscape", "context:<system-id>", "containers:<system-id>", "components:<container-id>", "contextmap" or "domain:<context-id>" (see `speculos views`). Call it at most once per reply, as the last step.',
+      description: 'Show the user something in their speculOS window: open a view and/or select an element, term or context by id (it is then centred and highlighted; without a view, the view it is drawn in opens). Views are keys like "landscape", "context:<system-id>", "containers:<system-id>", "components:<container-id>", "contextmap" or "domain:<context-id>" (see `speculos views`). Call it at most once per reply, as the last step.',
       parameters: z.object({ view: z.string().optional(), select: z.string().optional() }),
-      handler: async ({ view, select }) => {
-        if (view) onNavigate(view);
-        if (select) onSelect(select);
-        return [view && `opened ${view}`, select && `selected ${select}`].filter(Boolean).join(', ') || 'nothing to show';
-      },
+      handler: async ({ view, select }) => onShow(view, select),
     },
-    [onNavigate, onSelect],
+    [onShow],
   );
 
-  useDefaultRenderTool({
-    render: ({ name, parameters, status }) => {
-      const p = (parameters ?? {}) as Record<string, string | undefined>;
-      const detail = p.command ?? p.skill ?? p.file_path ?? p.pattern ?? [p.view, p.select].filter(Boolean).join(' · ');
-      return (
-        <div className={`tool-call${status === 'complete' ? '' : ' running'}`}>
-          <span className="tool-name">{name.replace(/^mcp__ag_ui__/, '')}</span> <code>{detail}</code>
-        </div>
-      );
-    },
-  });
+  useDefaultRenderTool({ render: (props) => <ToolCall {...props} /> });
 
   return <CopilotChat className="chat" labels={{ chatInputPlaceholder: 'Ask about the architecture, or ask for a change…' }} />;
+}
+
+const MAX_OUTPUT = 6000;
+
+/** One line per tool call; open it for the full input and output. */
+function ToolCall({ name, parameters, status, result }: { name: string; parameters: unknown; status: string; result?: string }) {
+  const p = (parameters ?? {}) as Record<string, unknown>;
+  const s = (k: string) => (typeof p[k] === 'string' ? (p[k] as string) : undefined);
+  const tool = name.replace(/^mcp__ag_ui__/, '');
+  // The line says what the call does; Bash calls carry their own description.
+  const summary =
+    tool === 'Bash' ? (s('description') ?? s('command')) :
+    tool === 'Skill' ? [s('skill'), s('args')].filter(Boolean).join(' ') :
+    (s('file_path') ?? s('pattern') ?? [s('view'), s('select')].filter(Boolean).join(' · '));
+  const input = tool === 'Bash' ? s('command') : JSON.stringify(p, null, 2);
+  const output = result && result.length > MAX_OUTPUT ? `${result.slice(0, MAX_OUTPUT)}\n… (${result.length - MAX_OUTPUT} more characters)` : result;
+  return (
+    <details className={`tool-call${status === 'complete' ? '' : ' running'}`}>
+      <summary>
+        <span className="tool-name">{tool}</span> <span className="tool-summary">{summary}</span>
+      </summary>
+      {input && <pre className="tool-io">{input}</pre>}
+      {output && <pre className="tool-io tool-out">{output}</pre>}
+    </details>
+  );
 }
