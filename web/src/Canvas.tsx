@@ -272,7 +272,7 @@ function NodeShape({ p, color, selected, dim, onSelect, onZoom }: { p: PlacedNod
       }}
       onDoubleClick={(e) => {
         e.stopPropagation();
-        if (n.zoom) onZoom();
+        onZoom();
       }}
     >
       <defs>
@@ -741,7 +741,13 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, 
                 selected={selected === p.node.id}
                 dim={(flowInfo ? !flowInfo.nodes.has(p.node.id) : false) || (connected ? !connected.has(p.node.id) : false)}
                 onSelect={() => onSelect(p.node.id)}
-                onZoom={() => p.node.zoom && onZoom(p.node.zoom)}
+                onZoom={() => {
+                  // A system without containers still has a level below the
+                  // landscape: its context view.
+                  const own = p.node.kind === 'system' && !p.node.external && viewKey !== `context:${p.node.id}`;
+                  const target = p.node.zoom ?? (own ? `context:${p.node.id}` : undefined);
+                  if (target) onZoom(target);
+                }}
               />
             </g>
           ))}

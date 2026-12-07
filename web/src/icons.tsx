@@ -44,6 +44,9 @@ const P: Record<string, string> = {
   'read-model': 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
   concept: 'M9 18h6 M10 21h4 M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z',
   avoid: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M5.6 5.6l12.8 12.8',
+  mic: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z M5 11a7 7 0 0 0 14 0 M12 18v3',
+  history: 'M3.5 12a8.5 8.5 0 1 0 2.5-6 M3 4v4h4 M12 7.5V12l3 2',
+  alert: 'M12 3.5l9 16H3z M12 10v4 M12 17v.5',
 };
 
 export function Glyph({ name, x, y, size = 16, color }: { name: string; x: number; y: number; size?: number; color: string }) {

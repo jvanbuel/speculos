@@ -56,6 +56,8 @@ export default function App() {
   const [file, setFile] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
+  // Selections open the inspector, except from the chat: it stays in view.
+  const toInspect = () => setTab((t) => (t === 'chat' ? t : 'inspect'));
   const [widths, setWidths] = useState<{ left: number; right: number }>(() => {
     const saved = JSON.parse(localStorage.getItem('speculos.widths') ?? 'null');
     return saved ?? DEFAULT_WIDTH;
@@ -151,7 +153,15 @@ export default function App() {
   }, [flash, navigate]);
 
   useEffect(() => {
-    api.info().then((i) => (setRemote(i.remote ?? null), setAgentUrl(i.agent ?? null))).catch(() => {});
+    api
+      .info()
+      .then((i) => {
+        setRemote(i.remote ?? null);
+        setAgentUrl(i.agent ?? null);
+        // With an agent, the chat is where the page opens.
+        if (i.agent) setTab((t) => (t === 'inspect' ? 'chat' : t));
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -246,7 +256,7 @@ export default function App() {
   const reveal = (view: string, id: string) => {
     navigate(view);
     setSelected(id);
-    setTab('inspect');
+    toInspect();
     setFocus((f) => ({ id, view, n: (f?.n ?? 0) + 1 }));
   };
   const revealElement = (e: Element) =>
@@ -293,9 +303,9 @@ export default function App() {
       <ResizeHandle side="right" onWidth={(w) => setWidths((s) => ({ ...s, right: w }))} />
       <header className="topbar">
         <div className="brand">
+          {/* Four speculoos for the four C4 levels: context, containers, components, code. */}
           <svg width="22" height="22" viewBox="0 0 32 32">
-            <circle cx="16" cy="16" r="10" fill="none" stroke="var(--c-a78bfa)" strokeWidth="2.6" />
-            <circle cx="16" cy="16" r="4" fill="var(--c-60a5fa)" />
+            <rect x="3.5" y="22.6" width="19.5" height="4.6" rx="1.4" fill="#8a4b18" /><rect x="3.5" y="22.6" width="19.5" height="4.6" rx="1.4" fill="none" stroke="#8a4b18" strokeWidth="1.7" strokeLinecap="round" strokeDasharray="0 2" /><rect x="5.3" y="16.2" width="19.5" height="4.6" rx="1.4" fill="#a5622a" /><rect x="5.3" y="16.2" width="19.5" height="4.6" rx="1.4" fill="none" stroke="#a5622a" strokeWidth="1.7" strokeLinecap="round" strokeDasharray="0 2" /><rect x="7.1" y="9.8" width="19.5" height="4.6" rx="1.4" fill="#bc773a" /><rect x="7.1" y="9.8" width="19.5" height="4.6" rx="1.4" fill="none" stroke="#bc773a" strokeWidth="1.7" strokeLinecap="round" strokeDasharray="0 2" /><rect x="8.9" y="3.4" width="19.5" height="4.6" rx="1.4" fill="#d08b4b" /><rect x="8.9" y="3.4" width="19.5" height="4.6" rx="1.4" fill="none" stroke="#d08b4b" strokeWidth="1.7" strokeLinecap="round" strokeDasharray="0 2" />
           </svg>
           <span>speculOS</span>
         </div>
@@ -374,7 +384,7 @@ export default function App() {
             return (
               count > 0 && (
                 <Section key={g} id={g === 'own' ? 'model' : g} title={title} count={count} defaultOpen={open}>
-                  <Outline group={g} model={model} selected={selected} viewKey={viewKey} paint={paint} onSelect={(id) => (setSelected(id), setTab('inspect'))} onOpen={openElement} onNavigate={navigate} />
+                  <Outline group={g} model={model} selected={selected} viewKey={viewKey} paint={paint} onSelect={(id) => (setSelected(id), toInspect())} onOpen={openElement} onNavigate={navigate} />
                 </Section>
               )
             );
@@ -541,33 +551,38 @@ export default function App() {
 
       <aside className="right">
         <div className="tabs">
-          <button className={tab === 'inspect' ? 'on' : ''} onClick={() => setTab('inspect')}>Inspect</button>
-          <button className={tab === 'language' ? 'on' : ''} onClick={() => setTab('language')}>
-            Language
-          </button>
-          <button className={tab === 'voice' ? 'on' : ''} onClick={() => setTab('voice')}>
-            Voice{pendingCount > 0 && <span className="badge">{pendingCount}</span>}
-          </button>
-          <button className={tab === 'issues' ? 'on' : ''} onClick={() => setTab('issues')}>
-            Issues{warnCount > 0 && <span className="badge warn">{warnCount}</span>}
-          </button>
-          <button className={tab === 'history' ? 'on' : ''} onClick={() => setTab('history')}>
-            History
-          </button>
           {agentUrl && (
             <button className={tab === 'chat' ? 'on' : ''} onClick={() => setTab('chat')}>
               Chat
             </button>
           )}
+          <button className={tab === 'inspect' ? 'on' : ''} onClick={() => setTab('inspect')}>
+            Inspect
+          </button>
+          <button className={tab === 'language' ? 'on' : ''} onClick={() => setTab('language')}>
+            Language
+          </button>
+          <span className="tabs-gap" />
+          <button className={`icon-tab${tab === 'voice' ? ' on' : ''}`} title="Voice" onClick={() => setTab('voice')}>
+            <Icon name="mic" size={15} />
+            {pendingCount > 0 && <span className="badge">{pendingCount}</span>}
+          </button>
+          <button className={`icon-tab${tab === 'issues' ? ' on' : ''}`} title="Issues" onClick={() => setTab('issues')}>
+            <Icon name="alert" size={15} />
+            {warnCount > 0 && <span className="badge warn">{warnCount}</span>}
+          </button>
+          <button className={`icon-tab${tab === 'history' ? ' on' : ''}`} title="History" onClick={() => setTab('history')}>
+            <Icon name="history" size={15} />
+          </button>
         </div>
         <div className="tab-body">
           <fieldset className="plain" disabled={!!rev}>
           {tab === 'inspect' && model && <Inspector model={model} id={selected} view={viewKey} paint={paint} onSelect={setSelected} onOpen={openElement} onNavigate={navigate} />}
           {tab === 'language' && model && (
-            <LanguagePanel model={model} paint={paint} view={viewKey} selected={selected} onSelect={(id) => (setSelected(id), setTab('inspect'))} onNavigate={navigate} />
+            <LanguagePanel model={model} paint={paint} view={viewKey} selected={selected} onSelect={(id) => (setSelected(id), toInspect())} onNavigate={navigate} />
           )}
           {tab === 'voice' && <VoicePanel model={model} settings={settings} transcript={transcript} suggestions={suggestions} />}
-          {tab === 'issues' && <Issues issues={lint} onSelect={(id) => (setSelected(id), setTab('inspect'))} />}
+          {tab === 'issues' && <Issues issues={lint} onSelect={(id) => (setSelected(id), toInspect())} />}
           </fieldset>
           {tab === 'history' && (
             <HistoryPanel refresh={`${version}:${gitTick}`} rev={rev} diff={revState?.diff ?? null} remote={remote} onPick={(r) => (setRev(r), setSelected(null))} onSelect={setSelected} />

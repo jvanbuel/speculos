@@ -500,3 +500,8 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 .tree-views button { display: inline-flex; padding: 2px 3px; border: 0; border-radius: 4px; background: none; color: var(--faint); cursor: pointer; }
 .tree-views button:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
 .tree-views button.on { color: var(--accent); }
+
+/* right panel tabs: main ones as text, the rest as icons on the right */
+.tabs .tabs-gap { flex: 1; }
+.tabs button.icon-tab { padding: 12px 6px 10px; position: relative; }
+.tabs button.icon-tab .badge { position: absolute; top: 5px; right: -2px; transform: scale(0.85); }
