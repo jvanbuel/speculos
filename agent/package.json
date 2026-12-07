@@ -1,0 +1,26 @@
+{
+  "name": "speculos-agent",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "start": "COPILOTKIT_TELEMETRY_DISABLED=true tsx src/server.ts",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ag-ui/claude-agent-sdk": "^0.0.9",
+    "@ag-ui/client": "^1.0.5",
+    "@ag-ui/core": "^1.0.5",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.306",
+    "@anthropic-ai/sdk": "^1.17.0",
+    "@copilotkit/runtime": "^1.91.0",
+    "@hono/node-server": "^2.1.11",
+    "hono": "^4.13.23",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

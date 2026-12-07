@@ -125,6 +125,8 @@ pub struct Session {
     pub saved: Option<tokio::sync::mpsc::UnboundedSender<Vec<String>>>,
     /// Remote repository URL in remote mode.
     pub remote: Option<String>,
+    /// AG-UI endpoint of the chat agent, if one runs.
+    pub agent: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -160,6 +162,7 @@ impl Session {
             tx,
             saved: None,
             remote: None,
+            agent: None,
         }
     }
 

@@ -194,6 +194,13 @@ elements:
       type: ui
       technology: React
       description: 'Git history of the model: open a past commit read-only and see what changed'
+    - id: chat-panel
+      kind: component
+      name: Chat panel
+      type: ui
+      technology: React, CopilotKit
+      context: agents
+      description: 'The agent chat: sends messages and what the user is looking at, and lets the agent open views and select elements'
   - id: voice
     kind: container
     name: Voice service
@@ -253,6 +260,13 @@ elements:
     technology: Markdown (SKILL.md)
     context: agents
     description: Teaches agents the metamodel and the CLI workflow
+  - id: chat-agent
+    kind: container
+    name: Chat agent
+    type: service
+    technology: TypeScript, Claude Agent SDK, CopilotKit runtime
+    context: agents
+    description: Answers questions and changes the model from the web chat. Speaks AG-UI to the browser, loads the speculos skill and edits through the CLI
 - id: agent
   kind: system
   name: Coding agent
@@ -268,6 +282,11 @@ elements:
   name: Git repository
   external: true
   description: Versions speculos.yaml next to the code it describes
+- id: claude-api
+  kind: system
+  name: Claude API
+  external: true
+  description: Anthropic models behind the chat agent
 relationships:
 - from: architect
   to: web-canvas
@@ -457,6 +476,26 @@ relationships:
 - from: web-history
   to: server-api
   label: Fetches history and diffs
+  technology: JSON/HTTP
+- from: chat-panel
+  to: chat-agent
+  label: Sends messages and app context
+  technology: AG-UI over SSE
+- from: chat-agent
+  to: cli
+  label: Reads and changes the model with
+  technology: shell
+- from: chat-agent
+  to: skill
+  label: Follows
+  technology: Agent SDK plugin
+- from: chat-agent
+  to: claude-api
+  label: Runs the agent loop on
+  technology: HTTPS
+- from: chat-agent
+  to: server-api
+  label: Reads the model file path from
   technology: JSON/HTTP
 flows:
 - id: voice-to-diagram

@@ -83,6 +83,9 @@ enum Cmd {
         /// Where to keep the clone (default: ~/.cache/speculos/<repo>)
         #[arg(long, requires = "repo")]
         checkout: Option<PathBuf>,
+        /// AG-UI endpoint of the chat agent (see agent/); shows the Chat tab
+        #[arg(long, env = "SPECULOS_AGENT_URL")]
+        agent: Option<String>,
     },
     /// Print the model as an outline (the best way for an agent to read it)
     Show {
@@ -522,6 +525,7 @@ async fn run() -> Result<()> {
             repo,
             branch,
             checkout,
+            agent,
         } => {
             let file = match &repo {
                 Some(url) => {
@@ -549,6 +553,7 @@ async fn run() -> Result<()> {
                 web_dir,
                 settings,
                 remote: repo,
+                agent,
             })
             .await?;
         }

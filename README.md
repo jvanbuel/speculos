@@ -50,7 +50,7 @@ derived, checked and styled instead of drawn:
   open its components, with animated transitions; the layout eases into
   place when the model changes live;
 - flow playback with numbered steps; hovering highlights a node's neighbours;
-- exports to SVG, Mermaid C4 and Structurizr DSL.
+- exports to SVG, Mermaid and Structurizr DSL.
 
 | Flow playback | Live voice suggestions |
 |---|---|
@@ -277,6 +277,43 @@ skill teaches the metamodel and the CLI workflow. Agents read with
 `speculos show` and write atomic batches with `speculos apply`. If a server is
 running, changes appear live in every browser; otherwise the file is edited
 directly (the server also picks up direct edits to `speculos.yaml`).
+
+### Chat
+
+The **Chat** tab talks to an agent built on the
+[Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk). The chat is
+[CopilotKit](https://copilotkit.ai)'s, and the browser and agent speak the
+[AG-UI](https://docs.ag-ui.com) protocol. The agent runs as a small Node
+service next to the server:
+
+```bash
+cd agent && npm install
+SPECULOS_SERVER=http://127.0.0.1:4321 npm start         # http://127.0.0.1:4323/api/copilotkit
+speculos serve --agent http://127.0.0.1:4323/api/copilotkit
+```
+
+The agent works like a coding agent at a terminal. It loads the speculos
+skill (this repository is also a Claude Code plugin) and changes the model only
+through the `speculos` CLI, so changes appear live and can be undone. It also
+sees which view and element you are looking at, and can open a view and select
+an element for you.
+
+Its permissions are fixed. It can run `speculos` commands and read files in the
+model's folder, and anything else is refused. It loads none of your Claude Code
+settings, hooks or MCP servers. It listens on 127.0.0.1, and in a browser only
+the speculOS page can use it: requests from other sites are refused. It waits
+for the speculOS server if that is not up yet.
+
+| Variable | Default |
+|----------|---------|
+| `SPECULOS_SERVER` | `http://127.0.0.1:4321` |
+| `SPECULOS_AGENT_PORT` | `4323` |
+| `SPECULOS_AGENT_MODEL` | `claude-opus-5-5` |
+| `SPECULOS_BIN_DIR` | `../target/release` |
+| `SPECULOS_AGENT_ORIGINS` | the server's URL |
+
+Credentials: set `ANTHROPIC_API_KEY`. Without it, the Agent SDK uses
+your Claude Code login.
 
 ## CLI
 

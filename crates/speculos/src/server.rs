@@ -35,6 +35,8 @@ pub struct ServeOptions {
     /// Remote repository URL when serving a clone (`serve --repo`); edits are
     /// committed and pushed, and remote changes are pulled.
     pub remote: Option<String>,
+    /// AG-UI endpoint of the chat agent, for the web app.
+    pub agent: Option<String>,
 }
 
 /// How long the model must be quiet before an edit is committed and pushed.
@@ -54,6 +56,7 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     let mut session = Session::new(file.clone(), model, text);
     session.settings = opts.settings;
     session.remote = opts.remote.clone();
+    session.agent = opts.agent.clone();
     let saved = opts.remote.as_ref().map(|_| {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         session.saved = Some(tx);
@@ -276,7 +279,7 @@ fn bad(status: StatusCode, v: Value) -> Response {
 
 async fn info(State(s): State<Shared>) -> Json<Value> {
     let s = s.lock().await;
-    Json(json!({"file": s.file.display().to_string(), "version": s.version, "name": s.model.name, "remote": s.remote}))
+    Json(json!({"file": s.file.display().to_string(), "version": s.version, "name": s.model.name, "remote": s.remote, "agent": s.agent}))
 }
 
 async fn get_model(State(s): State<Shared>) -> Json<Value> {

@@ -11,7 +11,7 @@ export const api = {
     fetch(
       `/api/view?view=${encodeURIComponent(view)}&lens=${lens}${flow ? `&flow=${encodeURIComponent(flow)}` : ''}${group ? `&group=${group}` : ''}${rev ? `&rev=${rev}` : ''}`,
     ).then(json<View>),
-  info: () => fetch('/api/info').then(json<{ file: string; remote?: string | null }>),
+  info: () => fetch('/api/info').then(json<{ file: string; remote?: string | null; agent?: string | null }>),
   gitLog: () => fetch('/api/git/log').then(json<Commit[]>),
   gitModel: (rev: string) => fetch(`/api/git/model?rev=${encodeURIComponent(rev)}`).then(json<{ model: import('./types').Model; lint: import('./types').Issue[] }>),
   gitDiff: (q: { rev?: string; from?: string; to?: string }) => fetch(`/api/git/diff?${new URLSearchParams(q as Record<string, string>)}`).then(json<Diff>),

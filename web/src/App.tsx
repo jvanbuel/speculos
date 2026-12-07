@@ -4,6 +4,7 @@ import { Canvas, type CanvasHandle } from './Canvas';
 import { Icon } from './icons';
 import { layoutView, type Layout } from './layout';
 import { LanguagePanel } from './language';
+import { ChatPanel } from './chat';
 import { diffMarks, HistoryPanel } from './history';
 import { Inspector, Issues, Outline, VoicePanel } from './panels';
 import { LEVEL, EXTERNAL, STATUS, SUBDOMAIN_LABEL, TERM_COLORS, TERM_LABEL, makePaint, type ColorBy } from './theme';
@@ -40,6 +41,7 @@ export default function App() {
   const [rev, setRev] = useState<string | null>(null);
   const [revState, setRevState] = useState<{ model: Model; lint: Issue[]; diff: Diff } | null>(null);
   const [remote, setRemote] = useState<string | null>(null);
+  const [agentUrl, setAgentUrl] = useState<string | null>(null);
   // Bumped when the server commits, so the History tab refetches.
   const [gitTick, setGitTick] = useState(0);
   const model = rev ? (revState?.model ?? null) : liveModel;
@@ -59,6 +61,7 @@ export default function App() {
   const [theme, setTheme] = useState(() => localStorage.getItem('speculos.theme') ?? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'));
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    document.documentElement.classList.toggle('dark', theme === 'dark'); // CopilotKit's dark styles
     localStorage.setItem('speculos.theme', theme);
   }, [theme]);
   const [group, setGroup] = useState(() => localStorage.getItem('speculos.group') === 'context');
@@ -66,7 +69,7 @@ export default function App() {
   const [layout, setLayout] = useState<Layout | null>(null);
   const [viewError, setViewError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [tab, setTab] = useState<'inspect' | 'language' | 'voice' | 'issues' | 'history'>('inspect');
+  const [tab, setTab] = useState<'inspect' | 'language' | 'voice' | 'issues' | 'history' | 'chat'>('inspect');
   const [flowId, setFlowId] = useState<string>('');
   const [flowStep, setFlowStep] = useState(0);
 
@@ -140,7 +143,7 @@ export default function App() {
   }, [flash, navigate]);
 
   useEffect(() => {
-    api.info().then((i) => setRemote(i.remote ?? null)).catch(() => {});
+    api.info().then((i) => (setRemote(i.remote ?? null), setAgentUrl(i.agent ?? null))).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -211,6 +214,11 @@ export default function App() {
   const pendingCount = suggestions.filter((s) => s.status === 'pending').length;
   const warnCount = lint.filter((i) => i.severity !== 'info').length;
 
+  const selectedInfo = useMemo(() => {
+    const e = selected ? model?.elements.find((x) => x.id === selected) : undefined;
+    return e ? { id: e.id, name: e.name, kind: e.kind } : null;
+  }, [selected, model]);
+
   const openElement = (id: string) => {
     if (model?.contexts?.some((c) => c.id === id)) return navigate(`domain:${id}`);
     const e = model?.elements.find((x) => x.id === id);
@@ -231,7 +239,7 @@ export default function App() {
   const copyMermaid = async () => {
     const text = await api.exportText('mermaid', viewKey);
     await navigator.clipboard.writeText(text).catch(() => {});
-    flash(domainView ? 'Mermaid flowchart copied to the clipboard' : 'Mermaid C4 copied to the clipboard');
+    flash('Mermaid flowchart copied to the clipboard');
   };
 
   return (
@@ -284,7 +292,7 @@ export default function App() {
         <button className="icon-btn" disabled={!undoable.undo || !!rev} title="Undo (⌘Z)" onClick={() => api.undo()}>↶</button>
         <button className="icon-btn" disabled={!undoable.redo || !!rev} title="Redo (⇧⌘Z)" onClick={() => api.redo()}>↷</button>
         <button className="icon-btn" title="Download SVG" onClick={downloadSvg}>⤓</button>
-        <button className="icon-btn" title="Copy as Mermaid C4" onClick={copyMermaid}>M</button>
+        <button className="icon-btn" title="Copy as Mermaid" onClick={copyMermaid}>M</button>
         <button className="icon-btn" title={theme === 'light' ? 'Dark mode' : 'Light mode'} onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}>
           {theme === 'light' ? '☾' : '☀'}
         </button>
@@ -472,6 +480,11 @@ export default function App() {
           <button className={tab === 'history' ? 'on' : ''} onClick={() => setTab('history')}>
             History
           </button>
+          {agentUrl && (
+            <button className={tab === 'chat' ? 'on' : ''} onClick={() => setTab('chat')}>
+              Chat
+            </button>
+          )}
         </div>
         <div className="tab-body">
           <fieldset className="plain" disabled={!!rev}>
@@ -484,6 +497,12 @@ export default function App() {
           </fieldset>
           {tab === 'history' && (
             <HistoryPanel refresh={`${version}:${gitTick}`} rev={rev} diff={revState?.diff ?? null} remote={remote} onPick={(r) => (setRev(r), setSelected(null))} onSelect={setSelected} />
+          )}
+          {/* Kept mounted so the conversation survives switching tabs. */}
+          {agentUrl && (
+            <div className="chat-wrap" hidden={tab !== 'chat'}>
+              <ChatPanel url={agentUrl} view={viewKey} viewTitle={view?.title} selected={selectedInfo} lens={lens} rev={rev} onNavigate={navigate} onSelect={setSelected} onError={flash} />
+            </div>
           )}
         </div>
       </aside>
