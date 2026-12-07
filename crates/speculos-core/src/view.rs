@@ -97,9 +97,11 @@ pub enum Lens {
     /// Everything except removed elements, styled by status.
     #[default]
     All,
-    /// As-is: hide proposed and removed.
+    /// As-is: hide proposed and removed. Deprecated elements are drawn as
+    /// existing: they are still live today.
     Current,
-    /// To-be: hide deprecated and removed.
+    /// To-be: hide removed. Deprecated elements stay visible, styled as
+    /// being phased out.
     Target,
 }
 
@@ -108,7 +110,7 @@ impl Lens {
         match self {
             Lens::All => s != Status::Removed,
             Lens::Current => matches!(s, Status::Existing | Status::Deprecated),
-            Lens::Target => matches!(s, Status::Existing | Status::Proposed),
+            Lens::Target => matches!(s, Status::Existing | Status::Proposed | Status::Deprecated),
         }
     }
     pub fn parse(s: &str) -> Result<Lens, String> {
@@ -293,11 +295,22 @@ fn plural(n: usize, word: &str) -> String {
 }
 
 pub fn compute(model: &Model, kind: &ViewKind, lens: Lens, flow: Option<&str>) -> Result<View, ViewError> {
-    match kind {
-        ViewKind::ContextMap => Ok(context_map(model, lens)),
-        ViewKind::Domain(c) => domain(model, c, lens),
-        _ => compute_c4(model, kind, lens, flow),
+    let mut v = match kind {
+        ViewKind::ContextMap => context_map(model, lens),
+        ViewKind::Domain(c) => domain(model, c, lens)?,
+        _ => compute_c4(model, kind, lens, flow)?,
+    };
+    // As-is shows today's landscape: what is deprecated is still live.
+    if lens == Lens::Current {
+        let live = |s: &mut Status| {
+            if *s == Status::Deprecated {
+                *s = Status::Existing;
+            }
+        };
+        v.nodes.iter_mut().for_each(|n| live(&mut n.status));
+        v.edges.iter_mut().for_each(|e| live(&mut e.status));
     }
+    Ok(v)
 }
 
 fn compute_c4(model: &Model, kind: &ViewKind, lens: Lens, flow: Option<&str>) -> Result<View, ViewError> {
@@ -934,6 +947,22 @@ mod tests {
         let v = compute(&shop(), &ViewKind::Landscape, Lens::Current, None).unwrap();
         assert!(v.nodes.iter().all(|n| n.id != "mailer"));
         assert_eq!(v.edges.len(), 2);
+    }
+
+    #[test]
+    fn deprecated_is_plain_as_is_and_marked_to_be() {
+        let mut m = shop();
+        m.elements.iter_mut().find(|e| e.id == "stripe").unwrap().status = Status::Deprecated;
+        let st = |l| {
+            compute(&m, &ViewKind::Landscape, l, None)
+                .unwrap()
+                .nodes
+                .into_iter()
+                .find(|n| n.id == "stripe")
+                .map(|n| n.status)
+        };
+        assert_eq!(st(Lens::Current), Some(Status::Existing));
+        assert_eq!(st(Lens::Target), Some(Status::Deprecated));
     }
 
     #[test]
