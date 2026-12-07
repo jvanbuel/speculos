@@ -96,9 +96,9 @@ export function HistoryPanel({ refresh, rev, diff, remote, onPick, onSelect }: {
     api.gitDiff({ from: 'HEAD' }).then(setPending).catch(() => setPending(null));
   }, [refresh]);
 
-  if (error) return <p className="muted">{error}</p>;
-  if (!log) return <p className="muted">Loading history…</p>;
-  if (!log.length) return <p className="muted">The model file has no git history yet. Commit it to see its history here.</p>;
+  if (error) return <p className="empty-hint">{error}</p>;
+  if (!log) return <p className="empty-hint">Loading history…</p>;
+  if (!log.length) return <p className="empty-hint">The model file has no git history yet. Commit it to see its history here.</p>;
 
   return (
     <div className="history">

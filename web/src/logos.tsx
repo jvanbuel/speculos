@@ -24,7 +24,6 @@ const ALIASES: Record<string, string> = {
   golang: 'go',
   elastic: 'elasticsearch',
   vue: 'vuedotjs',
-  next: 'nextdotjs',
   nextjs: 'nextdotjs',
 };
 
@@ -58,10 +57,12 @@ export function logoFor(n: { kind: string; icon?: string | null; technology?: st
     return loader(slug) ? { kind: 'icon', slug } : null;
   }
   if (!['system', 'container', 'component'].includes(n.kind) || !n.technology) return null;
-  const words = [n.technology, ...n.technology.split(/[,/;|()]|\s+and\s+|\s+/)];
-  for (const w of words) {
+  // Each listed item ("Rust, axum") and its first word ("Databricks lakehouse"),
+  // not every word, so a descriptive technology text does not pick a random brand.
+  const items = n.technology.split(/[,/;|()+&]|\s+and\s+/).map((s) => s.trim()).filter(Boolean);
+  for (const w of [n.technology, ...items.flatMap((i) => [i, i.split(/\s+/)[0]])]) {
     const slug = slugOf(w);
-    if (slug && loader(slug)) return { kind: 'icon', slug };
+    if (slug.length > 1 && loader(slug)) return { kind: 'icon', slug };
   }
   return null;
 }

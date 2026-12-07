@@ -196,6 +196,8 @@ export default function App() {
     api
       .view(viewKey, lens, flowId || undefined, group ? 'context' : undefined, rev ?? undefined, diffBase)
       .then(async (v) => {
+        // Text is measured for layout: wait for the web font first.
+        await document.fonts.ready;
         const l = await layoutView(v);
         if (cancelled) return;
         setView(v);
@@ -363,20 +365,20 @@ export default function App() {
         <div className="spacer" />
         <div className="seg-control" title="Lifecycle lens">
           {(['current', 'all', 'target'] as Lens[]).map((l) => (
-            <button key={l} className={lens === l ? 'on' : ''} onClick={() => setLens(l)}>
+            <button key={l} aria-pressed={lens === l} className={lens === l ? 'on' : ''} onClick={() => setLens(l)}>
               {l === 'current' ? 'As-is' : l === 'target' ? 'To-be' : 'All'}
             </button>
           ))}
         </div>
         <div className="seg-control" title="Colour by">
           {((hasContexts ? ['context', 'level', 'team', 'status'] : ['level', 'team', 'status']) as ColorBy[]).map((c) => (
-            <button key={c} className={effectiveColorBy === c ? 'on' : ''} onClick={() => setColorBy(c)}>
+            <button key={c} aria-pressed={effectiveColorBy === c} className={effectiveColorBy === c ? 'on' : ''} onClick={() => setColorBy(c)}>
               {c}
             </button>
           ))}
         </div>
         {hasContexts && !domainView && (
-          <button className={`toggle${group ? ' on' : ''}`} title="Group elements by bounded context" aria-label="Group elements by bounded context" onClick={() => setGroup((g) => !g)}>
+          <button aria-pressed={group} className={`toggle${group ? ' on' : ''}`} title="Group elements by bounded context" aria-label="Group elements by bounded context" onClick={() => setGroup((g) => !g)}>
             <svg width="14" height="14" viewBox="0 0 24 24">
               <rect x="2.5" y="3.5" width="19" height="17" rx="6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeDasharray="2 3" />
               <rect x="7" y="8.5" width="10" height="7" rx="2" fill="currentColor" opacity="0.6" />
@@ -388,7 +390,7 @@ export default function App() {
           Search<kbd>⌘K</kbd>
         </button>
         {pending !== null && !rev && (
-          <button className={`toggle${showChanges ? ' on' : ''}`} title="Show uncommitted changes on the diagram" aria-label="Show uncommitted changes on the diagram" onClick={() => setShowChanges((s) => !s)}>
+          <button aria-pressed={showChanges} className={`toggle${showChanges ? ' on' : ''}`} title="Show uncommitted changes on the diagram" aria-label="Show uncommitted changes on the diagram" onClick={() => setShowChanges((s) => !s)}>
             changes{pending > 0 && <span className="badge">{pending}</span>}
           </button>
         )}
@@ -579,6 +581,19 @@ export default function App() {
           </span>
         </div>
         )}
+        {view && view.nodes.length === 0 && (viewKey === 'contextmap' || viewKey.startsWith('domain:')) && (
+          <div className="canvas-empty">
+            {viewKey === 'contextmap' ? (
+              <>
+                <b>No bounded contexts yet.</b> A bounded context is a part of the domain where words have one meaning, usually owned by one team. Add one from the Language tab, or ask the chat agent.
+              </>
+            ) : (
+              <>
+                <b>No terms in this context yet.</b> Add the words this team uses from the Language tab.
+              </>
+            )}
+          </div>
+        )}
         {view?.diff && (
           <div className="diff-legend">
             <span className="muted">{rev ? 'Changes in this commit' : 'Uncommitted changes'}</span>
@@ -601,28 +616,28 @@ export default function App() {
       </main>
 
       <aside className="right">
-        <div className="tabs">
+        <div className="tabs" role="tablist" aria-label="Panels">
           {agentUrl && (
-            <button className={tab === 'chat' ? 'on' : ''} onClick={() => setTab('chat')}>
+            <button role="tab" aria-selected={tab === 'chat'} className={tab === 'chat' ? 'on' : ''} onClick={() => setTab('chat')}>
               Chat
             </button>
           )}
-          <button className={tab === 'inspect' ? 'on' : ''} onClick={() => setTab('inspect')}>
+          <button role="tab" aria-selected={tab === 'inspect'} className={tab === 'inspect' ? 'on' : ''} onClick={() => setTab('inspect')}>
             Inspect
           </button>
-          <button className={tab === 'language' ? 'on' : ''} onClick={() => setTab('language')}>
+          <button role="tab" aria-selected={tab === 'language'} className={tab === 'language' ? 'on' : ''} onClick={() => setTab('language')}>
             Language
           </button>
           <span className="tabs-gap" />
-          <button className={`icon-tab${tab === 'voice' ? ' on' : ''}`} title="Voice" aria-label="Voice" onClick={() => setTab('voice')}>
+          <button role="tab" aria-selected={tab === 'voice'} className={`icon-tab${tab === 'voice' ? ' on' : ''}`} title="Voice" aria-label="Voice" onClick={() => setTab('voice')}>
             <Icon name="mic" size={15} />
             {pendingCount > 0 && <span className="badge">{pendingCount}</span>}
           </button>
-          <button className={`icon-tab${tab === 'issues' ? ' on' : ''}`} title="Issues" aria-label="Issues" onClick={() => setTab('issues')}>
+          <button role="tab" aria-selected={tab === 'issues'} className={`icon-tab${tab === 'issues' ? ' on' : ''}`} title="Issues" aria-label="Issues" onClick={() => setTab('issues')}>
             <Icon name="alert" size={15} />
             {warnCount > 0 && <span className="badge warn">{warnCount}</span>}
           </button>
-          <button className={`icon-tab${tab === 'history' ? ' on' : ''}`} title="History" aria-label="History" onClick={() => setTab('history')}>
+          <button role="tab" aria-selected={tab === 'history'} className={`icon-tab${tab === 'history' ? ' on' : ''}`} title="History" aria-label="History" onClick={() => setTab('history')}>
             <Icon name="history" size={15} />
           </button>
         </div>

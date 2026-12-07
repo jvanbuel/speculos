@@ -1,4 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Glyph } from './icons';
 import { LogoMark, logoFor, type Logo } from './logos';
 import { DESC_LINE, FONT, KIND_Y, NAME_Y, TECH_Y, descStart, hasLexicon, lexiconY, measure, shapeTop, type Layout, type PlacedEdge, type PlacedNode, type Point } from './layout';
@@ -575,6 +576,9 @@ function EdgeShape({ e, state, step, far }: { e: PlacedEdge; state: 'normal' | '
 export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, layoutKey, viewKey, paint, selected, flow, flowStep, diff, onSelect, onZoom, focus }, ref) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [t, setT] = useState<Transform>({ x: 0, y: 0, k: 1 });
+  // Exporting draws every node in full detail, whatever the zoom.
+  const [exporting, setExporting] = useState(false);
+  const rk = exporting ? 1 : t.k;
   const [animating, setAnimating] = useState(false);
   const [hover, setHover] = useState<string | null>(null);
   // A node highlighted as if hovered, after search jumped to it.
@@ -659,7 +663,9 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, 
     fit,
     exportSvg: () => {
       if (!layout || !svgRef.current) return '';
+      flushSync(() => setExporting(true));
       const clone = svgRef.current.cloneNode(true) as SVGSVGElement;
+      setExporting(false);
       const pad = 32;
       clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
       clone.setAttribute('viewBox', `${-pad} ${-pad} ${layout.width + pad * 2} ${layout.height + pad * 2}`);
@@ -800,7 +806,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, 
           const change = diff?.edges[e.edge.id];
           return (
             <g key={e.edge.id} className={change ? `diff-edge-${change}` : undefined}>
-              <EdgeShape e={e} state={state} step={flowSteps} far={t.k < FAR_K} />
+              <EdgeShape e={e} state={state} step={flowSteps} far={rk < FAR_K} />
             </g>
           );
         })}
@@ -812,7 +818,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, 
                 p={p}
                 color={accent(p.node, paint)}
                 selected={selected === p.node.id}
-                k={t.k}
+                k={rk}
                 dim={(flowInfo ? !flowInfo.nodes.has(p.node.id) : false) || (connected ? !connected.has(p.node.id) : false)}
                 onSelect={() => onSelect(p.node.id)}
                 onZoom={() => {
@@ -823,7 +829,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, 
                   if (target) onZoom(target);
                 }}
               />
-              {diff?.nodes[p.node.id] && diff.nodes[p.node.id].change !== 'inside' && <ChangeMark p={p} k={t.k} change={diff.nodes[p.node.id].change as 'added' | 'changed' | 'removed'} />}
+              {diff?.nodes[p.node.id] && diff.nodes[p.node.id].change !== 'inside' && <ChangeMark p={p} k={rk} change={diff.nodes[p.node.id].change as 'added' | 'changed' | 'removed'} />}
               {!!diff?.nodes[p.node.id]?.inside && <InsideBadge p={p} n={diff.nodes[p.node.id].inside!} />}
             </g>
           ))}

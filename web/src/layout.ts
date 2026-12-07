@@ -48,7 +48,7 @@ export function measure(text: string, font: string): number {
   return ctx.measureText(text).width;
 }
 
-export const FONT = `'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif`;
+export const FONT = `'Inter Variable', 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif`;
 
 export function wrap(text: string, width: number, font: string, maxLines: number): string[] {
   const words = text.split(/\s+/).filter(Boolean);
