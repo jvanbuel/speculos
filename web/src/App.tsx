@@ -262,6 +262,15 @@ export default function App() {
   const revealElement = (e: Element) =>
     reveal(e.kind === 'container' ? `containers:${e.parent}` : e.kind === 'component' ? `components:${e.parent}` : 'landscape', e.id);
   const revealTerm = (t: Term) => reveal(t.context ? `domain:${t.context}` : 'contextmap', t.id);
+  // Centre it in the open view if it is drawn there, else open its own view.
+  const revealHere = (id: string) => {
+    const e = model?.elements.find((x) => x.id === id);
+    const t = model?.terms?.find((x) => x.id === id);
+    if (view?.key === viewKey && layout?.nodes.some((n) => n.node.id === id)) reveal(viewKey, id);
+    else if (e) revealElement(e);
+    else if (t) revealTerm(t);
+    else reveal('contextmap', id);
+  };
 
   // The chat agent's `show` tool: like search, plus an explicit view. Returns
   // what happened, so the agent cannot report a selection that failed.
@@ -275,10 +284,7 @@ export default function App() {
     const c = model?.contexts?.find((x) => x.id === id);
     if (!e && !t && !c) return `nothing has the id "${id}"; use an id from \`speculos show\``;
     if (target) reveal(target, id);
-    else if (view?.key === viewKey && layout?.nodes.some((n) => n.node.id === id)) reveal(viewKey, id);
-    else if (e) revealElement(e);
-    else if (t) revealTerm(t);
-    else reveal('contextmap', id);
+    else revealHere(id);
     return `showing ${id}`;
   };
 
@@ -384,7 +390,7 @@ export default function App() {
             return (
               count > 0 && (
                 <Section key={g} id={g === 'own' ? 'model' : g} title={title} count={count} defaultOpen={open}>
-                  <Outline group={g} model={model} selected={selected} viewKey={viewKey} paint={paint} onSelect={(id) => (setSelected(id), toInspect())} onOpen={openElement} onNavigate={navigate} />
+                  <Outline group={g} model={model} selected={selected} viewKey={viewKey} paint={paint} onSelect={(id) => revealHere(id)} onOpen={openElement} onNavigate={navigate} />
                 </Section>
               )
             );
