@@ -168,6 +168,20 @@ export interface View {
   breadcrumbs: { view: string; label: string }[];
   parentView?: string | null;
   flow?: FlowHighlight[];
+  /** Present when the view was diffed against a base revision. */
+  diff?: ViewDiff;
+}
+
+/** How a node or edge differs from the base; `inside`: changes at a lower level. */
+export type Change = 'added' | 'removed' | 'changed' | 'inside';
+export interface NodeChange {
+  change: Change;
+  fields?: { field: string; old?: string | null; new?: string | null }[];
+  inside?: number;
+}
+export interface ViewDiff {
+  nodes: Record<string, NodeChange>;
+  edges: Record<string, Change>;
 }
 
 export interface Segment {

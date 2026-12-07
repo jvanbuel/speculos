@@ -7,9 +7,9 @@ async function json<T>(r: Response): Promise<T> {
 }
 
 export const api = {
-  view: (view: string, lens: Lens, flow?: string, group?: string, rev?: string) =>
+  view: (view: string, lens: Lens, flow?: string, group?: string, rev?: string, base?: string) =>
     fetch(
-      `/api/view?view=${encodeURIComponent(view)}&lens=${lens}${flow ? `&flow=${encodeURIComponent(flow)}` : ''}${group ? `&group=${group}` : ''}${rev ? `&rev=${rev}` : ''}`,
+      `/api/view?view=${encodeURIComponent(view)}&lens=${lens}${flow ? `&flow=${encodeURIComponent(flow)}` : ''}${group ? `&group=${group}` : ''}${rev ? `&rev=${rev}` : ''}${base ? `&base=${encodeURIComponent(base)}` : ''}`,
     ).then(json<View>),
   info: () => fetch('/api/info').then(json<{ file: string; remote?: string | null; agent?: string | null }>),
   gitLog: () => fetch('/api/git/log').then(json<Commit[]>),

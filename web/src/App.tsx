@@ -6,7 +6,7 @@ import { layoutView, type Layout } from './layout';
 import { LanguagePanel } from './language';
 import { ChatPanel } from './chat';
 import { Search } from './search';
-import { diffMarks, HistoryPanel } from './history';
+import { countDiff, HistoryPanel, NodeDiff } from './history';
 import { Inspector, inGroup, Issues, Outline, Section, VoicePanel, type OutlineGroup } from './panels';
 import { LEVEL, EXTERNAL, STATUS, SUBDOMAIN_LABEL, TERM_COLORS, TERM_LABEL, makePaint, type ColorBy } from './theme';
 import type { Element, Issue, Lens, Model, Segment, Settings, Suggestion, Term, View } from './types';
@@ -56,6 +56,10 @@ export default function App() {
   const [file, setFile] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
+  // Diff against the last commit; `pending` is how much differs (null: no git).
+  const [showChanges, setShowChanges] = useState(false);
+  const [pendingDiff, setPendingDiff] = useState<Diff | null>(null);
+  const pending = pendingDiff ? countDiff(pendingDiff) : null;
   // Selections open the inspector, except from the chat: it stays in view.
   const toInspect = () => setTab((t) => (t === 'chat' ? t : 'inspect'));
   const [widths, setWidths] = useState<{ left: number; right: number }>(() => {
@@ -179,12 +183,13 @@ export default function App() {
     hub.current?.send({ type: 'view', view: viewKey });
   }, [viewKey, connected]);
 
+  const diffBase = rev ? `${rev}^` : showChanges ? 'HEAD' : undefined;
   // Compute and lay out the view whenever the model, view or lens changes.
   useEffect(() => {
     if (!model) return;
     let cancelled = false;
     api
-      .view(viewKey, lens, flowId || undefined, group ? 'context' : undefined, rev ?? undefined)
+      .view(viewKey, lens, flowId || undefined, group ? 'context' : undefined, rev ?? undefined, diffBase)
       .then(async (v) => {
         const l = await layoutView(v);
         if (cancelled) return;
@@ -196,7 +201,14 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [model, version, viewKey, lens, flowId, group, rev]);
+  }, [model, version, viewKey, lens, flowId, group, rev, diffBase]);
+
+  useEffect(() => {
+    api
+      .gitDiff({ from: 'HEAD' })
+      .then(setPendingDiff)
+      .catch(() => setPendingDiff(null));
+  }, [version, gitTick]);
 
   useEffect(() => localStorage.setItem('speculos.colorBy', colorBy), [colorBy]);
   useEffect(() => localStorage.setItem('speculos.group', group ? 'context' : ''), [group]);
@@ -239,6 +251,21 @@ export default function App() {
   const pendingCount = suggestions.filter((s) => s.status === 'pending').length;
   const warnCount = lint.filter((i) => i.severity !== 'info').length;
 
+  // Sidebar git colours: A added, M changed, and a dot on the parents of either.
+  const treeChanges = useMemo(() => {
+    const out: Record<string, 'added' | 'changed' | 'inside'> = {};
+    if (!pendingDiff || !liveModel || rev) return out;
+    const byId = new Map(liveModel.elements.map((e) => [e.id, e]));
+    const ends = new Map(liveModel.relationships.map((r) => [r.id, [r.from, r.to]]));
+    pendingDiff.elements.added.forEach((i) => (out[i.id] = 'added'));
+    pendingDiff.elements.changed.forEach((i) => (out[i.id] ??= 'changed'));
+    const r = pendingDiff.relationships;
+    [...r.added, ...r.changed].forEach((i) => ends.get(i.id)?.forEach((id) => (out[id] ??= 'changed')));
+    for (const id of Object.keys(out))
+      for (let p = byId.get(id)?.parent; p; p = byId.get(p)?.parent) out[p] ??= 'inside';
+    return out;
+  }, [pendingDiff, liveModel, rev]);
+  const selectedDiff = selected ? view?.diff?.nodes[selected] : undefined;
   const selectedInfo = useMemo(() => {
     const e = selected ? model?.elements.find((x) => x.id === selected) : undefined;
     return e ? { id: e.id, name: e.name, kind: e.kind } : null;
@@ -355,6 +382,11 @@ export default function App() {
         <button className="search-btn" title="Search (⌘K)" onClick={() => setSearching(true)}>
           Search<kbd>⌘K</kbd>
         </button>
+        {pending !== null && !rev && (
+          <button className={`toggle${showChanges ? ' on' : ''}`} title="Show uncommitted changes on the diagram" onClick={() => setShowChanges((s) => !s)}>
+            changes{pending > 0 && <span className="badge">{pending}</span>}
+          </button>
+        )}
         <button className="icon-btn" disabled={!undoable.undo || !!rev} title="Undo (⌘Z)" onClick={() => api.undo()}>↶</button>
         <button className="icon-btn" disabled={!undoable.redo || !!rev} title="Redo (⇧⌘Z)" onClick={() => api.redo()}>↷</button>
         <button className="icon-btn" title="Download SVG" onClick={downloadSvg}>⤓</button>
@@ -390,7 +422,7 @@ export default function App() {
             return (
               count > 0 && (
                 <Section key={g} id={g === 'own' ? 'model' : g} title={title} count={count} defaultOpen={open}>
-                  <Outline group={g} model={model} selected={selected} viewKey={viewKey} paint={paint} onSelect={(id) => revealHere(id)} onOpen={openElement} onNavigate={navigate} />
+                  <Outline group={g} model={model} selected={selected} viewKey={viewKey} paint={paint} onSelect={(id) => revealHere(id)} changes={treeChanges} onOpen={openElement} onNavigate={navigate} />
                 </Section>
               )
             );
@@ -431,7 +463,7 @@ export default function App() {
       </aside>
 
       <main className="stage">
-        <Canvas ref={canvas} layout={layout} layoutKey={view?.key} viewKey={viewKey} paint={paint} selected={selected} flow={view?.flow} flowStep={flowStep} marks={rev ? diffMarks(revState?.diff ?? null) : undefined} onSelect={setSelected} onZoom={navigate} focus={focus} />
+        <Canvas ref={canvas} layout={layout} layoutKey={view?.key} viewKey={viewKey} paint={paint} selected={selected} flow={view?.flow} flowStep={flowStep} diff={view?.diff} onSelect={setSelected} onZoom={navigate} focus={focus} />
         {view && (
           <div className="view-title">
             <h1>{view.title}</h1>
@@ -542,6 +574,14 @@ export default function App() {
           </span>
         </div>
         )}
+        {view?.diff && (
+          <div className="diff-legend">
+            <span className="muted">{rev ? 'Changes in this commit' : 'Uncommitted changes'}</span>
+            <span><i className="sw added" />added</span>
+            <span><i className="sw changed" />changed</span>
+            <span><i className="sw removed" />removed</span>
+          </div>
+        )}
         {toast && <div className="toast">{toast}</div>}
         <Search
           open={searching}
@@ -583,7 +623,8 @@ export default function App() {
         </div>
         <div className="tab-body">
           <fieldset className="plain" disabled={!!rev}>
-          {tab === 'inspect' && model && <Inspector model={model} id={selected} view={viewKey} paint={paint} onSelect={setSelected} onOpen={openElement} onNavigate={navigate} />}
+          {tab === 'inspect' && selectedDiff && <NodeDiff name={view?.nodes.find((n) => n.id === selected)?.name ?? selected ?? ''} c={selectedDiff} />}
+          {tab === 'inspect' && model && selectedDiff?.change !== 'removed' && <Inspector model={model} id={selected} view={viewKey} paint={paint} onSelect={setSelected} onOpen={openElement} onNavigate={navigate} />}
           {tab === 'language' && model && (
             <LanguagePanel model={model} paint={paint} view={viewKey} selected={selected} onSelect={(id) => (setSelected(id), toInspect())} onNavigate={navigate} />
           )}
@@ -591,7 +632,7 @@ export default function App() {
           {tab === 'issues' && <Issues issues={lint} onSelect={(id) => (setSelected(id), toInspect())} />}
           </fieldset>
           {tab === 'history' && (
-            <HistoryPanel refresh={`${version}:${gitTick}`} rev={rev} diff={revState?.diff ?? null} remote={remote} onPick={(r) => (setRev(r), setSelected(null))} onSelect={setSelected} />
+            <HistoryPanel refresh={`${version}:${gitTick}`} rev={rev} diff={revState?.diff ?? null} remote={remote} onPick={(r) => (setRev(r), setSelected(null))} onSelect={revealHere} />
           )}
           {/* Kept mounted so the conversation survives switching tabs. */}
           {agentUrl && (

@@ -51,6 +51,7 @@ export function Outline({
   onSelect,
   onOpen,
   onNavigate,
+  changes,
 }: {
   group: OutlineGroup;
   model: Model;
@@ -60,6 +61,8 @@ export function Outline({
   onSelect: (id: string) => void;
   onOpen: (id: string) => void;
   onNavigate: (view: string) => void;
+  /** Uncommitted changes per element id, coloured like an editor's git status. */
+  changes?: Record<string, 'added' | 'changed' | 'inside'>;
 }) {
   // Folded by default; the path to the selection and to the open view unfolds.
   const [unfolded, setUnfolded] = useState<Record<string, boolean>>({});
@@ -93,7 +96,7 @@ export function Outline({
             {kids.length ? (open ? '▾' : '▸') : ''}
           </span>
           <Icon name={archetypeOf(e)} size={14} color={accent(e, paint)} />
-          <span className={`tree-name${e.status === 'deprecated' ? ' strike' : ''}`}>{e.name}</span>
+          <span className={`tree-name${e.status === 'deprecated' ? ' strike' : ''}${changes?.[e.id] ? ` git-${changes[e.id]}` : ''}`}>{e.name}</span>
           {e.status && e.status !== 'existing' && <span className={`dot ${e.status}`} title={e.status} />}
           {views.length > 0 && (
             <span className="tree-views">
@@ -102,6 +105,11 @@ export function Outline({
                   <Icon name={v.icon} size={12} color="currentColor" />
                 </button>
               ))}
+            </span>
+          )}
+          {changes?.[e.id] && (
+            <span className={`git-mark git-${changes[e.id]}`} title={changes[e.id] === 'inside' ? 'changes inside' : `uncommitted: ${changes[e.id]}`}>
+              {changes[e.id] === 'added' ? 'A' : changes[e.id] === 'changed' ? 'M' : '•'}
             </span>
           )}
         </div>

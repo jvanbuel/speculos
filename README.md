@@ -193,15 +193,23 @@ speculos serve
 ### Git
 
 `speculos.yaml` is a plain file, so you version it with the rest of your code.
+The **changes** button in the top bar draws the uncommitted edits on the
+diagram, at every level: added boxes and lines are green, changed ones amber,
+removed ones stay in place in red. A box whose lower levels changed shows how
+many changes are inside it, so you know where to drill in. Select a changed
+box to see its old and new values.
+
 The **History** tab lists the commits that touched it. Pick one to see the
-model as it was then (read-only): elements added in that commit glow green,
-changed ones amber, and the panel lists every added, removed and changed
-element, relationship, flow, context and term. The top entry shows
-uncommitted changes in the live model.
+model as it was then (read-only), drawn the same way against its parent, with
+a list of every added, removed and changed element, relationship, flow,
+context and term. Click an entry to open the level where it is drawn. The top
+entry shows uncommitted changes in the live model.
 
 The same data is on the API: `GET /api/git/log`, `GET /api/git/model?rev=`,
 `GET /api/git/diff?rev=` (a commit against its parent) or
 `?from=&to=` (`to` defaults to the live model), and `rev=` on `/api/view`.
+`base=` on `/api/view` merges the view with the same view at that revision
+and adds a `diff` of what changed.
 
 To keep the model in a remote repository instead of a local checkout:
 

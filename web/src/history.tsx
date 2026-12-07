@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type Commit, type Diff, type DiffSection } from './api';
+import type { Change, NodeChange } from './types';
 
 const SECTIONS: [keyof Omit<Diff, 'model'>, string][] = [
   ['elements', 'Elements'],
@@ -14,15 +15,30 @@ export function isEmptyDiff(d: Diff): boolean {
   return !d.model.length && SECTIONS.every(([k]) => !d[k].added.length && !d[k].removed.length && !d[k].changed.length);
 }
 
-/** Node ids to outline on the canvas: added and changed elements and terms. */
-export function diffMarks(d: Diff | null): Record<string, 'added' | 'changed'> {
-  const out: Record<string, 'added' | 'changed'> = {};
-  if (!d) return out;
-  for (const s of [d.elements, d.terms, d.contexts]) {
-    s.changed.forEach((i) => (out[i.id] = 'changed'));
-    s.added.forEach((i) => (out[i.id] = 'added'));
-  }
-  return out;
+/** Number of changed items in a diff. */
+export function countDiff(d: Diff): number {
+  return d.model.length + SECTIONS.reduce((n, [k]) => n + d[k].added.length + d[k].removed.length + d[k].changed.length, 0);
+}
+
+const CHANGE_LABEL: Record<Change, string> = { added: 'Added', removed: 'Removed', changed: 'Changed', inside: 'Changed inside' };
+
+/** What changed about one node: its old and new values, field by field. */
+export function NodeDiff({ name, c }: { name: string; c: NodeChange }) {
+  return (
+    <div className={`node-diff ${c.change}`}>
+      <div className="node-diff-title">
+        {CHANGE_LABEL[c.change]}: {name}
+        {!!c.inside && <span className="muted"> · {c.inside} change{c.inside === 1 ? '' : 's'} inside</span>}
+      </div>
+      {c.fields?.map((f) => (
+        <div key={f.field} className="node-diff-field">
+          <span className="muted">{f.field}</span>
+          {f.old && <del>{f.old}</del>}
+          {f.new && <ins>{f.new}</ins>}
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function Section({ title, s, onSelect }: { title: string; s: DiffSection; onSelect: (id: string) => void }) {

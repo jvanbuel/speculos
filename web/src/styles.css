@@ -446,8 +446,24 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 .diff-row.added b { color: var(--c-4ade80); }
 .diff-row.changed b { color: var(--c-fbbf24); }
 .diff-row.removed { color: var(--c-7c8aa5); text-decoration: line-through; cursor: default; }
-.mark-added { filter: drop-shadow(0 0 5px var(--c-4ade80)) drop-shadow(0 0 2px var(--c-4ade80)); }
-.mark-changed { filter: drop-shadow(0 0 5px var(--c-fbbf24)) drop-shadow(0 0 2px var(--c-fbbf24)); }
+/* diff view: added green, removed red and faded, changed amber */
+.diff-added { filter: drop-shadow(0 0 5px var(--c-4ade80)) drop-shadow(0 0 2px var(--c-4ade80)); }
+.diff-changed { filter: drop-shadow(0 0 5px var(--c-fbbf24)) drop-shadow(0 0 2px var(--c-fbbf24)); }
+.diff-removed { opacity: 0.5; filter: grayscale(0.6) drop-shadow(0 0 4px var(--red)) drop-shadow(0 0 1.5px var(--red)); }
+.diff-edge-added path { stroke: var(--c-4ade80) !important; }
+.diff-edge-changed path { stroke: var(--c-fbbf24) !important; }
+.diff-edge-removed { opacity: 0.55; }
+.diff-edge-removed path { stroke: var(--red) !important; }
+.inside-badge rect { fill: var(--c-fbbf24); }
+.inside-badge text { fill: var(--c-1b1608, #1b1608); }
+.node-diff { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-2); border-left: 3px solid var(--c-fbbf24); }
+.node-diff.added { border-left-color: var(--c-4ade80); }
+.node-diff.removed { border-left-color: var(--red); }
+.node-diff-title { font-weight: 600; margin-bottom: 4px; }
+.node-diff-field { display: grid; grid-template-columns: 80px 1fr; gap: 2px 8px; padding: 3px 0; font-size: 12px; }
+.node-diff-field del, .node-diff-field ins { grid-column: 2; text-decoration: none; padding: 1px 6px; border-radius: 4px; }
+.node-diff-field del { background: color-mix(in srgb, var(--red) 14%, transparent); text-decoration: line-through; }
+.node-diff-field ins { background: color-mix(in srgb, var(--c-4ade80) 18%, transparent); }
 .rev-banner { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; align-items: center;
   background: var(--c-1a1433); border: 1px solid var(--c-a78bfa); color: var(--c-e2e8f0); padding: 6px 8px 6px 14px; border-radius: 10px; font-size: 13px; z-index: 5; }
 .rev-banner .mark { font-size: 11px; padding: 1px 6px; border-radius: 6px; }
@@ -505,3 +521,19 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 .tabs .tabs-gap { flex: 1; }
 .tabs button.icon-tab { padding: 12px 6px 10px; position: relative; }
 .tabs button.icon-tab .badge { position: absolute; top: 5px; right: -2px; transform: scale(0.85); }
+
+.diff-legend { position: absolute; top: 14px; right: 18px; display: flex; gap: 12px; align-items: center; padding: 6px 12px; font-size: 12px; border-radius: 10px; border: 1px solid var(--line-2); background: color-mix(in srgb, var(--bg) 85%, transparent); }
+.diff-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.diff-legend .sw { width: 10px; height: 10px; border-radius: 3px; }
+.diff-legend .sw.added { background: var(--c-4ade80); }
+.diff-legend .sw.changed { background: var(--c-fbbf24); }
+.diff-legend .sw.removed { background: var(--red); opacity: 0.7; }
+
+/* sidebar git status, like an editor's file tree */
+.tree-name.git-added { color: var(--c-4ade80); }
+.tree-name.git-changed { color: var(--c-fbbf24); }
+.git-mark { margin-left: auto; padding: 0 4px; font-size: 11px; font-weight: 600; }
+.git-mark.git-added { color: var(--c-4ade80); }
+.git-mark.git-changed { color: var(--c-fbbf24); }
+.git-mark.git-inside { color: var(--c-fbbf24); opacity: 0.8; }
+.tree-row:hover .git-mark { display: none; }

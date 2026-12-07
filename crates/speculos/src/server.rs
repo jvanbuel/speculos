@@ -357,6 +357,10 @@ struct ViewQuery {
     /// A git revision: compute the view from the model at that commit.
     #[serde(default)]
     rev: Option<String>,
+    /// Diff against this git revision (`HEAD` for uncommitted changes): the
+    /// view merges both sides and carries a `diff` of what changed.
+    #[serde(default)]
+    base: Option<String>,
 }
 
 /// The live model, or the model file at a git revision.
@@ -386,14 +390,31 @@ async fn get_view(State(s): State<Shared>, Query(q): Query<ViewQuery>) -> Respon
         Ok(l) => l,
         Err(e) => return bad(StatusCode::BAD_REQUEST, json!({"error": e})),
     };
-    match view::compute(&model, &kind, lens, q.flow.as_deref().filter(|f| !f.is_empty())) {
-        Ok(mut v) => {
+    let build = |m: &Model| {
+        view::compute(m, &kind, lens, q.flow.as_deref().filter(|f| !f.is_empty())).map(|mut v| {
             if q.group.as_deref() == Some("context") && !matches!(kind, ViewKind::ContextMap | ViewKind::Domain(_)) {
-                view::group_by_context(&model, &mut v);
+                view::group_by_context(m, &mut v);
             }
-            Json(json!(v)).into_response()
+            v
+        })
+    };
+    let Some(base) = q.base.as_deref().filter(|b| !b.is_empty()) else {
+        return match build(&model) {
+            Ok(v) => Json(json!(v)).into_response(),
+            Err(e) => bad(StatusCode::NOT_FOUND, json!({"error": e.to_string()})),
+        };
+    };
+    // No such revision (the parent of the first commit): diff against nothing.
+    let old = model_at(&s, Some(base)).await.unwrap_or_else(|_| Model::new(model.name.clone()));
+    let new_view = build(&model);
+    let err = new_view.as_ref().err().map(|e| e.to_string());
+    match speculos_core::diff::merge_views(build(&old).ok(), new_view.ok(), &old, &model) {
+        Some((v, d)) => {
+            let mut out = json!(v);
+            out["diff"] = json!(d);
+            Json(out).into_response()
         }
-        Err(e) => bad(StatusCode::NOT_FOUND, json!({"error": e.to_string()})),
+        None => bad(StatusCode::NOT_FOUND, json!({"error": err.unwrap_or_default()})),
     }
 }
 

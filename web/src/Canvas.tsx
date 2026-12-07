@@ -2,7 +2,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRe
 import { Glyph } from './icons';
 import { DESC_LINE, FONT, KIND_Y, NAME_Y, TECH_Y, descStart, hasLexicon, lexiconY, measure, shapeTop, type Layout, type PlacedEdge, type PlacedNode, type Point } from './layout';
 import { accent, STATUS, SUBDOMAIN_LABEL, TERM_LABEL, type Paint } from './theme';
-import { archetypeOf, type FlowHighlight, type SubdomainType, type TermKind } from './types';
+import { archetypeOf, type FlowHighlight, type SubdomainType, type TermKind, type ViewDiff } from './types';
 
 export interface CanvasHandle {
   fit: (animate?: boolean) => void;
@@ -18,8 +18,8 @@ interface Props {
   selected: string | null;
   flow?: FlowHighlight[];
   flowStep: number;
-  /** Outline nodes changed in the git revision being viewed. */
-  marks?: Record<string, 'added' | 'changed'>;
+  /** What differs from the base revision, when the view is a diff. */
+  diff?: ViewDiff;
   onSelect: (id: string | null) => void;
   onZoom: (view: string) => void;
   /** Centre and highlight node `id` once `view` is laid out; `n` makes each request new. */
@@ -505,7 +505,7 @@ function EdgeShape({ e, state, step }: { e: PlacedEdge; state: 'normal' | 'hi' |
   );
 }
 
-export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, layoutKey, viewKey, paint, selected, flow, flowStep, marks, onSelect, onZoom, focus }, ref) {
+export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, layoutKey, viewKey, paint, selected, flow, flowStep, diff, onSelect, onZoom, focus }, ref) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [t, setT] = useState<Transform>({ x: 0, y: 0, k: 1 });
   const [animating, setAnimating] = useState(false);
@@ -729,12 +729,17 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, 
               : selected && (e.edge.from === selected || e.edge.to === selected)
                 ? 'hi'
                 : 'normal';
-          return <EdgeShape key={e.edge.id} e={e} state={state} step={flowSteps} />;
+          const change = diff?.edges[e.edge.id];
+          return (
+            <g key={e.edge.id} className={change ? `diff-edge-${change}` : undefined}>
+              <EdgeShape e={e} state={state} step={flowSteps} />
+            </g>
+          );
         })}
         {layout?.nodes
           .filter((p) => !p.node.isBoundary)
           .map((p) => (
-            <g key={p.node.id} className={marks?.[p.node.id] ? `mark-${marks[p.node.id]}` : undefined} onPointerEnter={() => (setSpot(null), setHover(p.node.id))} onPointerLeave={() => setHover((h) => (h === p.node.id ? null : h))}>
+            <g key={p.node.id} className={diff?.nodes[p.node.id] ? `diff-${diff.nodes[p.node.id].change}` : undefined} onPointerEnter={() => (setSpot(null), setHover(p.node.id))} onPointerLeave={() => setHover((h) => (h === p.node.id ? null : h))}>
               <NodeShape
                 p={p}
                 color={accent(p.node, paint)}
@@ -749,9 +754,24 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, 
                   if (target) onZoom(target);
                 }}
               />
+              {!!diff?.nodes[p.node.id]?.inside && <InsideBadge p={p} n={diff.nodes[p.node.id].inside!} />}
             </g>
           ))}
       </g>
     </svg>
   );
 });
+
+/** "3 changes" on a node whose lower levels changed: where to drill in. */
+function InsideBadge({ p, n }: { p: PlacedNode; n: number }) {
+  const text = `${n} change${n === 1 ? '' : 's'}`;
+  const w = measure(text, `600 10px ${FONT}`) + 14;
+  return (
+    <g className="inside-badge" transform={`translate(${p.x + p.w - w + 6}, ${p.y - 9})`} pointerEvents="none">
+      <rect width={w} height={18} rx={9} />
+      <text x={w / 2} y={12.5} textAnchor="middle" fontSize={10} fontWeight={600} fontFamily={FONT}>
+        {text}
+      </text>
+    </g>
+  );
+}
