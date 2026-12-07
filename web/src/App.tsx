@@ -97,6 +97,11 @@ export default function App() {
     window.clearTimeout((flash as unknown as { t?: number }).t);
     (flash as unknown as { t?: number }).t = window.setTimeout(() => setToast(null), 3500);
   }, []);
+  useEffect(() => {
+    const on = (e: Event) => flash((e as CustomEvent<string>).detail);
+    window.addEventListener('speculos:error', on);
+    return () => window.removeEventListener('speculos:error', on);
+  }, [flash]);
 
   const navigate = useCallback((v: string) => {
     if (v === '..') v = viewRef.current?.parentView ?? 'landscape';
@@ -371,7 +376,7 @@ export default function App() {
           ))}
         </div>
         {hasContexts && !domainView && (
-          <button className={`toggle${group ? ' on' : ''}`} title="Group elements by bounded context" onClick={() => setGroup((g) => !g)}>
+          <button className={`toggle${group ? ' on' : ''}`} title="Group elements by bounded context" aria-label="Group elements by bounded context" onClick={() => setGroup((g) => !g)}>
             <svg width="14" height="14" viewBox="0 0 24 24">
               <rect x="2.5" y="3.5" width="19" height="17" rx="6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeDasharray="2 3" />
               <rect x="7" y="8.5" width="10" height="7" rx="2" fill="currentColor" opacity="0.6" />
@@ -379,19 +384,19 @@ export default function App() {
             contexts
           </button>
         )}
-        <button className="search-btn" title="Search (⌘K)" onClick={() => setSearching(true)}>
+        <button className="search-btn" title="Search (⌘K)" aria-label="Search (⌘K)" onClick={() => setSearching(true)}>
           Search<kbd>⌘K</kbd>
         </button>
         {pending !== null && !rev && (
-          <button className={`toggle${showChanges ? ' on' : ''}`} title="Show uncommitted changes on the diagram" onClick={() => setShowChanges((s) => !s)}>
+          <button className={`toggle${showChanges ? ' on' : ''}`} title="Show uncommitted changes on the diagram" aria-label="Show uncommitted changes on the diagram" onClick={() => setShowChanges((s) => !s)}>
             changes{pending > 0 && <span className="badge">{pending}</span>}
           </button>
         )}
-        <button className="icon-btn" disabled={!undoable.undo || !!rev} title="Undo (⌘Z)" onClick={() => api.undo()}>↶</button>
-        <button className="icon-btn" disabled={!undoable.redo || !!rev} title="Redo (⇧⌘Z)" onClick={() => api.redo()}>↷</button>
-        <button className="icon-btn" title="Download SVG" onClick={downloadSvg}>⤓</button>
-        <button className="icon-btn" title="Copy as Mermaid" onClick={copyMermaid}>M</button>
-        <button className="icon-btn" title={theme === 'light' ? 'Dark mode' : 'Light mode'} onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}>
+        <button className="icon-btn" disabled={!undoable.undo || !!rev} title="Undo (⌘Z)" aria-label="Undo (⌘Z)" onClick={() => api.undo()}>↶</button>
+        <button className="icon-btn" disabled={!undoable.redo || !!rev} title="Redo (⇧⌘Z)" aria-label="Redo (⇧⌘Z)" onClick={() => api.redo()}>↷</button>
+        <button className="icon-btn" title="Download SVG" aria-label="Download SVG" onClick={downloadSvg}>⤓</button>
+        <button className="icon-btn" title="Copy as Mermaid" aria-label="Copy as Mermaid" onClick={copyMermaid}>M</button>
+        <button className="icon-btn" title={theme === 'light' ? 'Dark mode' : 'Light mode'} aria-label={theme === 'light' ? 'Dark mode' : 'Light mode'} onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}>
           {theme === 'light' ? '☾' : '☀'}
         </button>
         <span className={`conn ${connected ? 'up' : 'down'}`} title={connected ? 'Live' : 'Disconnected'} />
@@ -490,13 +495,13 @@ export default function App() {
             <div className="flow-name">
               <Icon name="queue" size={14} color="var(--c-fbbf24)" /> {flow.name}
             </div>
-            <button className="icon-btn" onClick={() => setFlowStep((s) => Math.max(1, s - 1))}>‹</button>
+            <button className="icon-btn" aria-label="Previous step" title="Previous step" onClick={() => setFlowStep((s) => Math.max(1, s - 1))}>‹</button>
             <div className="flow-step">
               <b>{flowStep}</b>/{flow.steps.length} {flow.steps[flowStep - 1]?.label ?? ''}
               {view?.flow && flowStep > 0 && !view.flow[flowStep - 1]?.edge && <span className="muted"> (not visible in this view)</span>}
             </div>
-            <button className="icon-btn" onClick={() => setFlowStep((s) => Math.min(flow.steps.length, s + 1))}>›</button>
-            <button className="icon-btn" onClick={() => (setFlowId(''), setFlowStep(0))}>×</button>
+            <button className="icon-btn" aria-label="Next step" title="Next step" onClick={() => setFlowStep((s) => Math.min(flow.steps.length, s + 1))}>›</button>
+            <button className="icon-btn" aria-label="Close flow" title="Close flow" onClick={() => (setFlowId(''), setFlowStep(0))}>×</button>
           </div>
         )}
         {domainView ? (
@@ -609,15 +614,15 @@ export default function App() {
             Language
           </button>
           <span className="tabs-gap" />
-          <button className={`icon-tab${tab === 'voice' ? ' on' : ''}`} title="Voice" onClick={() => setTab('voice')}>
+          <button className={`icon-tab${tab === 'voice' ? ' on' : ''}`} title="Voice" aria-label="Voice" onClick={() => setTab('voice')}>
             <Icon name="mic" size={15} />
             {pendingCount > 0 && <span className="badge">{pendingCount}</span>}
           </button>
-          <button className={`icon-tab${tab === 'issues' ? ' on' : ''}`} title="Issues" onClick={() => setTab('issues')}>
+          <button className={`icon-tab${tab === 'issues' ? ' on' : ''}`} title="Issues" aria-label="Issues" onClick={() => setTab('issues')}>
             <Icon name="alert" size={15} />
             {warnCount > 0 && <span className="badge warn">{warnCount}</span>}
           </button>
-          <button className={`icon-tab${tab === 'history' ? ' on' : ''}`} title="History" onClick={() => setTab('history')}>
+          <button className={`icon-tab${tab === 'history' ? ' on' : ''}`} title="History" aria-label="History" onClick={() => setTab('history')}>
             <Icon name="history" size={15} />
           </button>
         </div>

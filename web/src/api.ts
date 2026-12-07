@@ -112,3 +112,6 @@ export function connect(onMessage: (m: ServerMessage) => void, onStatus: (up: bo
     },
   };
 }
+
+/** Show an error in the app's toast (App listens for this event). */
+export const report = (e: unknown) => window.dispatchEvent(new CustomEvent('speculos:error', { detail: e instanceof Error ? e.message : String(e) }));

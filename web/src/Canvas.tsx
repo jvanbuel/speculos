@@ -1,6 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Glyph } from './icons';
-import { LogoMark, logoFor } from './logos';
+import { LogoMark, logoFor, type Logo } from './logos';
 import { DESC_LINE, FONT, KIND_Y, NAME_Y, TECH_Y, descStart, hasLexicon, lexiconY, measure, shapeTop, type Layout, type PlacedEdge, type PlacedNode, type Point } from './layout';
 import { accent, STATUS, SUBDOMAIN_LABEL, TERM_LABEL, type Paint } from './theme';
 import { archetypeOf, type FlowHighlight, type SubdomainType, type TermKind, type ViewDiff } from './types';
@@ -67,6 +67,64 @@ function midpoint(pts: Point[]): Point {
     half -= seg;
   }
   return pts[0];
+}
+
+/** Tab to a node, Enter selects it, Shift+Enter opens the level inside. */
+function keyboard(name: string, onSelect: () => void, onZoom: () => void) {
+  return {
+    tabIndex: 0,
+    role: 'button',
+    'aria-label': name,
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      if (e.shiftKey) onZoom();
+      else onSelect();
+    },
+  };
+}
+
+/** Below this zoom, nodes show only their name, at a size you can read. */
+const FAR_K = 0.6;
+/** Fitting a view never zooms out further than this. */
+const MIN_FIT_K = 0.4;
+
+/** Words of `text` in at most `max` lines of `width`, the last one cut with an ellipsis. */
+function wrap(text: string, width: number, font: string, max: number): string[] {
+  const lines: string[] = [];
+  let cur = '';
+  for (const w of text.split(/\s+/)) {
+    const next = cur ? `${cur} ${w}` : w;
+    if (measure(next, font) <= width || !cur) cur = next;
+    else {
+      lines.push(cur);
+      cur = w;
+    }
+  }
+  if (cur) lines.push(cur);
+  if (lines.length <= max) return lines.map((l) => truncate(l, width, font));
+  return [...lines.slice(0, max - 1), truncate(lines.slice(max - 1).join(' '), width, font)];
+}
+
+/** A zoomed-out node: logo and name only, the name about 13px on screen. */
+function FarLabel({ p, k, color, logo, type, deprecated }: { p: PlacedNode; k: number; color: string; logo: Logo | null; type: string; deprecated: boolean }) {
+  const size = Math.min(Math.max(13 / k, 15), 40);
+  const font = `650 ${size}px ${FONT}`;
+  // People already draw their head above the box.
+  const icon = ['person', 'team', 'role'].includes(type) ? 0 : size * 0.75;
+  const lines = wrap(p.node.name, p.w - 28, font, Math.max(1, Math.min(3, Math.floor((p.h - icon - 12) / (size * 1.1)))));
+  const blockH = icon + 6 + lines.length * size * 1.1;
+  const y0 = (p.h - blockH) / 2;
+  return (
+    <g pointerEvents="none">
+      {icon > 0 && (logo ? <LogoMark logo={logo} x={p.w / 2 - icon / 2} y={y0} size={icon} color={color} /> : <Glyph name={type} x={p.w / 2 - icon / 2} y={y0} size={icon} color={color} />)}
+      {lines.map((l, i) => (
+        <text key={i} x={p.w / 2} y={y0 + icon + 6 + (i + 0.85) * size * 1.1} textAnchor="middle" fill="var(--c-f1f5f9)" fontSize={size} fontWeight={650} fontFamily={FONT} textDecoration={deprecated ? 'line-through' : undefined}>
+          {l}
+        </text>
+      ))}
+    </g>
+  );
 }
 
 /** Cut `text` with an ellipsis to fit `width`; `spacing` is extra px per character (letter-spacing). */
@@ -147,6 +205,7 @@ function TermNote({ p, color, selected, dim, onSelect, onZoom }: { p: PlacedNode
       style={{ transform: `translate(${p.x}px, ${p.y}px)` }}
       onClick={(e) => (e.stopPropagation(), onSelect())}
       onDoubleClick={(e) => (e.stopPropagation(), n.zoom && onZoom())}
+      {...keyboard(n.name, onSelect, onZoom)}
     >
       <path d={d} transform="translate(3,4)" fill="#000" fillOpacity={0.35} />
       {selected && <path d={d} fill="none" stroke="var(--c-ffffff)" strokeWidth={6} strokeOpacity={0.35} />}
@@ -202,6 +261,7 @@ function ContextShape({ p, color, selected, dim, onSelect, onZoom }: { p: Placed
       style={{ transform: `translate(${p.x}px, ${p.y}px)` }}
       onClick={(e) => (e.stopPropagation(), onSelect())}
       onDoubleClick={(e) => (e.stopPropagation(), n.zoom && onZoom())}
+      {...keyboard(n.name, onSelect, onZoom)}
     >
       <defs>
         <radialGradient id={gid} cx="0.2" cy="0" r="1.1">
@@ -250,7 +310,7 @@ function ContextShape({ p, color, selected, dim, onSelect, onZoom }: { p: Placed
   );
 }
 
-function NodeShape({ p, color, selected, dim, onSelect, onZoom }: { p: PlacedNode; color: string; selected: boolean; dim: boolean; onSelect: () => void; onZoom: () => void }) {
+function NodeShape({ p, color, selected, dim, onSelect, onZoom, k = 1 }: { p: PlacedNode; color: string; selected: boolean; dim: boolean; onSelect: () => void; onZoom: () => void; k?: number }) {
   const n = p.node;
   if (n.kind === 'term') return <TermNote p={p} color={color} selected={selected} dim={dim} onSelect={onSelect} onZoom={onZoom} />;
   if (n.kind === 'context') return <ContextShape p={p} color={color} selected={selected} dim={dim} onSelect={onSelect} onZoom={onZoom} />;
@@ -279,6 +339,7 @@ function NodeShape({ p, color, selected, dim, onSelect, onZoom }: { p: PlacedNod
         e.stopPropagation();
         onZoom();
       }}
+      {...keyboard(n.name, onSelect, onZoom)}
     >
       <defs>
         <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
@@ -305,7 +366,8 @@ function NodeShape({ p, color, selected, dim, onSelect, onZoom }: { p: PlacedNod
           ))}
         </g>
       )}
-      <g transform={`translate(0, ${top})`}>
+      {k < FAR_K && <FarLabel p={p} k={k} color={color} logo={logo} type={type} deprecated={status === 'deprecated'} />}
+      <g transform={`translate(0, ${top})`} display={k < FAR_K ? 'none' : undefined}>
         {!(type === 'person' || type === 'team' || type === 'role') && (
           <g>
             <circle cx={28} cy={KIND_Y - 4} r={13} fill={color} fillOpacity={0.14} />
@@ -345,12 +407,12 @@ function NodeShape({ p, color, selected, dim, onSelect, onZoom }: { p: PlacedNod
           </text>
         ))}
       </g>
-      {n.team && (
+      {n.team && k >= FAR_K && (
         <text x={p.w - 16} y={p.h - (n.zoom ? 26 : 12) - (type === 'database' || type === 'cache' ? 8 : 0)} textAnchor="end" fill="var(--c-64748b)" fontSize={10} fontFamily={FONT}>
           {n.team}
         </text>
       )}
-      {n.zoom && (
+      {n.zoom && k >= FAR_K && (
         <g className="zoom-hint" onClick={(e) => (e.stopPropagation(), onZoom())}>
           <text x={16} y={p.h - 12 - (type === 'database' || type === 'cache' ? 8 : 0)} fill={color} fontSize={10.5} fontWeight={600} fontFamily={FONT}>
             {`⤢  ${n.childCount} inside`}
@@ -428,7 +490,7 @@ function EndBadge({ pts, labels, color }: { pts: Point[]; labels: string[]; colo
   );
 }
 
-function EdgeShape({ e, state, step }: { e: PlacedEdge; state: 'normal' | 'hi' | 'dim' | 'flow' | 'flow-current'; step?: number[] }) {
+function EdgeShape({ e, state, step, far }: { e: PlacedEdge; state: 'normal' | 'hi' | 'dim' | 'flow' | 'flow-current'; step?: number[]; far?: boolean }) {
   const ed = e.edge;
   const kind = ed.edgeKind ?? 'relationship';
   const proposed = ed.status === 'proposed';
@@ -468,7 +530,7 @@ function EdgeShape({ e, state, step }: { e: PlacedEdge; state: 'normal' | 'hi' |
       >
         <title>{`${ed.label ?? ''}${ed.relationships.length > 1 ? `\n${ed.relationships.join('\n')}` : ''}`}</title>
       </path>
-      {l && (ed.label || ed.technology) && (
+      {l && (ed.label || ed.technology) && !(far && (state === 'normal' || state === 'dim')) && (
         <g transform={`translate(${l.x}, ${l.y})`}>
           <rect width={l.w} height={l.h} rx={7} fill="var(--c-0b1222)" stroke={state === 'flow' || state === 'flow-current' ? FLOW : 'var(--c-26324d)'} strokeOpacity={state === 'flow' || state === 'flow-current' ? 0.7 : 1} />
           {ed.label && (
@@ -528,9 +590,10 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, 
       if (!svg || !layout || !layout.width) return;
       const { width, height } = svg.getBoundingClientRect();
       const pad = 56;
-      const k = Math.min((width - pad * 2) / layout.width, (height - pad * 2) / layout.height, 1.15);
+      // Never fit below MIN_FIT_K: a big landscape opens readable, centred, and you pan.
+      const k = Math.max(MIN_FIT_K, Math.min((width - pad * 2) / layout.width, (height - pad * 2) / layout.height, 1.15));
       const x = (width - layout.width * k) / 2;
-      const y = Math.max(pad, (height - layout.height * k) / 2);
+      const y = layout.height * k + pad * 2 > height ? pad : (height - layout.height * k) / 2;
       setAnimating(animate);
       setT({ x, y, k });
       if (animate) setTimeout(() => setAnimating(false), 450);
@@ -737,7 +800,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, 
           const change = diff?.edges[e.edge.id];
           return (
             <g key={e.edge.id} className={change ? `diff-edge-${change}` : undefined}>
-              <EdgeShape e={e} state={state} step={flowSteps} />
+              <EdgeShape e={e} state={state} step={flowSteps} far={t.k < FAR_K} />
             </g>
           );
         })}
@@ -749,6 +812,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, 
                 p={p}
                 color={accent(p.node, paint)}
                 selected={selected === p.node.id}
+                k={t.k}
                 dim={(flowInfo ? !flowInfo.nodes.has(p.node.id) : false) || (connected ? !connected.has(p.node.id) : false)}
                 onSelect={() => onSelect(p.node.id)}
                 onZoom={() => {
@@ -759,6 +823,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas({ layout, 
                   if (target) onZoom(target);
                 }}
               />
+              {diff?.nodes[p.node.id] && diff.nodes[p.node.id].change !== 'inside' && <ChangeMark p={p} k={t.k} change={diff.nodes[p.node.id].change as 'added' | 'changed' | 'removed'} />}
               {!!diff?.nodes[p.node.id]?.inside && <InsideBadge p={p} n={diff.nodes[p.node.id].inside!} />}
             </g>
           ))}
@@ -776,6 +841,23 @@ function InsideBadge({ p, n }: { p: PlacedNode; n: number }) {
       <rect width={w} height={18} rx={9} />
       <text x={w / 2} y={12.5} textAnchor="middle" fontSize={10} fontWeight={600} fontFamily={FONT}>
         {text}
+      </text>
+    </g>
+  );
+}
+
+const CHANGE_MARK = { added: '+', changed: '~', removed: '−' } as const;
+
+/** A + ~ − mark on the top-left corner of a changed node, so the diff does not rely on colour alone. */
+function ChangeMark({ p, k, change }: { p: PlacedNode; k: number; change: 'added' | 'changed' | 'removed' }) {
+  // Keep it about 18px on screen when zoomed out.
+  const s = Math.max(1, 0.9 / k);
+  return (
+    <g className={`change-mark ${change}`} transform={`translate(${p.x - 8 * s}, ${p.y - 8 * s}) scale(${s})`} pointerEvents="none">
+      <title>{change}</title>
+      <circle cx={9} cy={9} r={9} />
+      <text x={9} y={13.5} textAnchor="middle" fontSize={14} fontWeight={700} fontFamily={FONT}>
+        {CHANGE_MARK[change]}
       </text>
     </g>
   );

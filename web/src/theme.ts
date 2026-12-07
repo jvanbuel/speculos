@@ -8,19 +8,20 @@ import type { Kind, Model, Status, SubdomainType, TermKind } from './types';
 export type ColorBy = 'context' | 'level' | 'team' | 'status';
 
 export const LEVEL: Record<Kind, string> = {
-  person: '#2dd4bf',
-  system: '#a78bfa',
-  container: '#60a5fa',
-  component: '#22d3ee',
+  person: 'var(--level-person)',
+  system: 'var(--level-system)',
+  container: 'var(--level-container)',
+  component: 'var(--level-component)',
 };
-export const EXTERNAL = '#94a3b8';
+// CSS variables, so light mode gets darker values; SVG export resolves them.
+export const EXTERNAL = 'var(--external)';
 export const NO_CONTEXT = '#56627a';
 
 export const STATUS: Record<Status, string> = {
-  existing: '#64748b',
-  proposed: '#fbbf24',
-  deprecated: '#f87171',
-  removed: '#475569',
+  existing: 'var(--status-existing)',
+  proposed: 'var(--status-proposed)',
+  deprecated: 'var(--status-deprecated)',
+  removed: 'var(--status-removed)',
 };
 
 /** EventStorming colours: events orange, commands blue, aggregates yellow, policies lilac, read models green. */
@@ -113,7 +114,7 @@ export function accent(e: Paintable, paint: Paint): string {
   if (e.kind === 'context') return paint.contexts.get(e.context ?? e.id) ?? NO_CONTEXT;
   const by = paint.by;
   if (by === 'team') return e.team ? hashColor(e.team) : '#475569';
-  if (by === 'status') return e.status && e.status !== 'existing' ? STATUS[e.status] : '#60a5fa';
+  if (by === 'status') return e.status && e.status !== 'existing' ? STATUS[e.status] : LEVEL.container;
   if (e.external) return EXTERNAL;
   if (by === 'context' && e.kind !== 'person') {
     const c = paint.elementContext.get(e.id) ?? e.context;

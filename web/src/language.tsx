@@ -2,12 +2,11 @@
 // and contexts, and highlighting of the language in the live transcript.
 
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { api } from './api';
+import { api, report } from './api';
 import { Icon } from './icons';
 import { SUBDOMAIN_LABEL, TERM_COLORS, TERM_LABEL, type Paint } from './theme';
 import { CONTEXT_PATTERNS, TERM_KINDS, type BoundedContext, type Model, type SubdomainType, type Term, type TermKind } from './types';
 
-const report = (e: unknown) => alert(e instanceof Error ? e.message : String(e));
 const list = (s: string) =>
   s
     .split(',')
@@ -318,7 +317,7 @@ export function TermInspector({ model, term, onSelect }: { model: Model; term: T
             <span className="muted">{r.verb}</span>
             {r.cardinality && <span className="card">{r.cardinality}</span>}
             <a onClick={() => onSelect(r.to)}>{name(r.to)}</a>
-            <button className="x" title="Remove" onClick={() => api.ops([{ op: 'unrelateTerms', from: t.id, to: r.to, verb: r.verb }]).catch(report)}>
+            <button className="x" title="Remove" aria-label="Remove" onClick={() => api.ops([{ op: 'unrelateTerms', from: t.id, to: r.to, verb: r.verb }]).catch(report)}>
               ×
             </button>
           </div>
@@ -458,7 +457,7 @@ export function ContextInspector({ model, context, paint, onSelect, onNavigate }
             <span className="arrow">{r.upstream === c.id ? 'U →' : '← D'}</span>
             <a onClick={() => onSelect(r.upstream === c.id ? r.downstream : r.upstream)}>{cname(r.upstream === c.id ? r.downstream : r.upstream)}</a>
             <span className="muted">{r.patterns.join(', ')}</span>
-            <button className="x" title="Remove" onClick={() => api.ops([{ op: 'unmapContexts', upstream: r.upstream, downstream: r.downstream }]).catch(report)}>
+            <button className="x" title="Remove" aria-label="Remove" onClick={() => api.ops([{ op: 'unmapContexts', upstream: r.upstream, downstream: r.downstream }]).catch(report)}>
               ×
             </button>
           </div>

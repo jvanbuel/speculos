@@ -18,6 +18,23 @@ interface Props {
 
 const words = (...xs: (string | string[] | undefined)[]) => xs.flat().filter((x): x is string => !!x);
 
+/**
+ * Rank a match. The first keyword is always the name: a name that starts
+ * with the query beats a word in the name, which beats the other fields.
+ */
+function rank(value: string, search: string, keywords: string[] = []): number {
+  const s = search.trim().toLowerCase();
+  if (!s) return 1;
+  const name = (keywords[0] ?? '').toLowerCase();
+  const rest = [value.replace(/^\w+ /, ''), ...keywords.slice(1)].join(' ').toLowerCase();
+  const wordStart = (h: string) => h.split(/[\s\-_/.()]+/).some((w) => w.startsWith(s));
+  if (name.startsWith(s)) return 1;
+  if (wordStart(name)) return 0.9;
+  if (name.includes(s)) return 0.7;
+  if (wordStart(rest)) return 0.5;
+  return rest.includes(s) ? 0.3 : 0;
+}
+
 export function Search({ open, onOpenChange, model, views, onView, onElement, onTerm, onFlow }: Props) {
   const name = (id?: string) => (id ? (model?.elements.find((e) => e.id === id)?.name ?? id) : undefined);
   const contextName = (id?: string) => (id ? (model?.contexts?.find((c) => c.id === id)?.name ?? id) : undefined);
@@ -30,7 +47,7 @@ export function Search({ open, onOpenChange, model, views, onView, onElement, on
   }, [open]);
 
   return (
-    <Command.Dialog open={open} onOpenChange={onOpenChange} label="Search the model" className="search">
+    <Command.Dialog open={open} onOpenChange={onOpenChange} label="Search the model" className="search" filter={rank}>
       <Command.Input
         value={query}
         // Keep the best match in sight as the results change.

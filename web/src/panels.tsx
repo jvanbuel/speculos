@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { api } from './api';
+import { api, report } from './api';
 import { Icon } from './icons';
 import { LOGO_NAMES, LogoMark, logoFor } from './logos';
 import { ContextInspector, highlight, lexicon, TermInspector } from './language';
@@ -7,7 +7,6 @@ import { accent, speakerColor, type Paint } from './theme';
 import { ARCHETYPES, archetypeOf, type Element, type Issue, type Kind, type Model, type Segment, type Settings, type Status, type Suggestion } from './types';
 import { startVoice, type VoiceMode, type VoiceSession } from './voice';
 
-const report = (e: unknown) => alert(e instanceof Error ? e.message : String(e));
 
 /* ---------------------------------------------------------------- outline */
 
@@ -18,7 +17,14 @@ export function Section({ id, title, count, defaultOpen = true, children }: { id
   useEffect(() => localStorage.setItem(key, open ? '1' : '0'), [key, open]);
   return (
     <>
-      <div className="section-title fold" onClick={() => setOpen((o) => !o)}>
+      <div
+        className="section-title fold"
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setOpen((o) => !o))}
+      >
         <span className="twisty">{open ? '▾' : '▸'}</span>
         {title}
         {count !== undefined && <span className="count">{count}</span>}
@@ -92,6 +98,18 @@ export function Outline({
           style={{ paddingLeft: 10 + depth * 14 }}
           onClick={() => onSelect(e.id)}
           onDoubleClick={() => onOpen(e.id)}
+          tabIndex={0}
+          role="treeitem"
+          aria-selected={selected === e.id}
+          aria-expanded={kids.length ? open : undefined}
+          onKeyDown={(ev) => {
+            if (ev.target !== ev.currentTarget) return;
+            if (ev.key === 'Enter') ev.shiftKey ? onOpen(e.id) : onSelect(e.id);
+            else if (ev.key === 'ArrowRight' && kids.length) setUnfolded((u) => ({ ...u, [e.id]: true }));
+            else if (ev.key === 'ArrowLeft' && kids.length) setUnfolded((u) => ({ ...u, [e.id]: false }));
+            else return;
+            ev.preventDefault();
+          }}
         >
           <span className="twisty" onClick={(ev) => (ev.stopPropagation(), setUnfolded((u) => ({ ...u, [e.id]: !open })))}>
             {kids.length ? (open ? '▾' : '▸') : ''}
@@ -102,7 +120,7 @@ export function Outline({
           {views.length > 0 && (
             <span className="tree-views">
               {views.map((v) => (
-                <button key={v.view} className={v.view === viewKey ? 'on' : ''} title={v.title} onClick={(ev) => (ev.stopPropagation(), onNavigate(v.view))}>
+                <button key={v.view} className={v.view === viewKey ? 'on' : ''} title={v.title} aria-label={v.title} onClick={(ev) => (ev.stopPropagation(), onNavigate(v.view))}>
                   <Icon name={v.icon} size={12} color="currentColor" />
                 </button>
               ))}
@@ -267,7 +285,7 @@ export function Inspector({
             <span className="arrow">{r.interaction === 'async' ? '⇢' : '→'}</span>
             <a onClick={() => onSelect(r.to)}>{name(r.to)}</a>
             <span className="muted">{r.label}</span>
-            <button className="x" title="Remove" onClick={() => api.ops([{ op: 'unrelate', id: r.id }]).catch(report)}>×</button>
+            <button className="x" title="Remove" aria-label="Remove" onClick={() => api.ops([{ op: 'unrelate', id: r.id }]).catch(report)}>×</button>
           </div>
         ))}
         {inc.map((r) => (
@@ -275,7 +293,7 @@ export function Inspector({
             <span className="arrow">←</span>
             <a onClick={() => onSelect(r.from)}>{name(r.from)}</a>
             <span className="muted">{r.label}</span>
-            <button className="x" title="Remove" onClick={() => api.ops([{ op: 'unrelate', id: r.id }]).catch(report)}>×</button>
+            <button className="x" title="Remove" aria-label="Remove" onClick={() => api.ops([{ op: 'unrelate', id: r.id }]).catch(report)}>×</button>
           </div>
         ))}
         {out.length + inc.length === 0 && <div className="muted small">Not connected yet.</div>}

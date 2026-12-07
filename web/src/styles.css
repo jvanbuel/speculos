@@ -12,6 +12,22 @@
   --amber: #fbbf24;
   --red: #f87171;
   --font: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  /* diagram accents (theme.ts) and diff colours: fill/stroke, then text */
+  --level-person: #2dd4bf;
+  --level-system: #a78bfa;
+  --level-container: #60a5fa;
+  --level-component: #22d3ee;
+  --external: #94a3b8;
+  --status-existing: #64748b;
+  --status-proposed: #fbbf24;
+  --status-deprecated: #f87171;
+  --status-removed: #475569;
+  --added: #4ade80;
+  --changed: #fbbf24;
+  --removed: #f87171;
+  --added-fg: #4ade80;
+  --changed-fg: #fbbf24;
+  --removed-fg: #f87171;
   color-scheme: dark;
 }
 
@@ -113,6 +129,21 @@
   --blue: #2f89f8;
   --amber: #e8a804;
   --red: #c81d1d;
+  --level-person: #0f766e;
+  --level-system: #6d28d9;
+  --level-container: #1d4ed8;
+  --level-component: #0e7490;
+  --external: #475569;
+  --status-existing: #64748b;
+  --status-proposed: #b45309;
+  --status-deprecated: #b91c1c;
+  --status-removed: #475569;
+  --added: #16a34a;
+  --changed: #d97706;
+  --removed: #dc2626;
+  --added-fg: #15803d;
+  --changed-fg: #a16207;
+  --removed-fg: #b91c1c;
   --c-0a1122: #edf0f6;
   --c-0b1020: #eef0f6;
   --c-0b1222: #edf0f6;
@@ -260,7 +291,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .tabs button { background: none; border: 0; color: var(--muted); font: inherit; font-weight: 600; padding: 12px 7px 10px; white-space: nowrap; cursor: pointer; border-bottom: 2px solid transparent; display: flex; gap: 6px; align-items: center; }
 .tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
 .badge { background: var(--accent); color: var(--c-140b2e); border-radius: 9px; font-size: 10px; padding: 0 6px; font-weight: 800; }
-.badge.warn { background: var(--amber); color: var(--c-2a1d02); }
+.badge.warn { background: var(--amber); color: #241a03; }
 .tab-body { flex: 1; overflow: auto; }
 
 /* forms */
@@ -270,8 +301,8 @@ textarea { resize: vertical; }
 .btn { background: var(--c-18223c); border: 1px solid var(--line-2); color: var(--text); border-radius: 8px; padding: 7px 12px; font: inherit; font-weight: 600; cursor: pointer; }
 .btn:hover { border-color: var(--c-3a4a6d); background: var(--c-1d2846); }
 .btn.small { padding: 4px 10px; font-size: 12px; }
-.btn.primary { background: var(--c-6d5bd0); border-color: var(--c-7f6ee0); }
-.btn.primary:hover { background: var(--c-7a68dd); }
+.btn.primary { background: #6d5bd0; border-color: #7f6ee0; color: #fff; }
+.btn.primary:hover { background: #5f4cc4; }
 .btn.danger { color: var(--c-fca5a5); border-color: var(--c-4b2533); background: var(--c-1f1320); margin-top: 18px; }
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
 .field > span { font-size: 11px; color: var(--muted); font-weight: 600; }
@@ -443,27 +474,27 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 .diff-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--c-7c8aa5); margin: 8px 0 2px; }
 .diff-row { font-size: 12.5px; padding: 1px 0; cursor: pointer; }
 .diff-row b { display: inline-block; width: 12px; }
-.diff-row.added b { color: var(--c-4ade80); }
-.diff-row.changed b { color: var(--c-fbbf24); }
+.diff-row.added b { color: var(--added-fg); }
+.diff-row.changed b { color: var(--changed-fg); }
 .diff-row.removed { color: var(--c-7c8aa5); text-decoration: line-through; cursor: default; }
 /* diff view: added green, removed red and faded, changed amber */
-.diff-added { filter: drop-shadow(0 0 5px var(--c-4ade80)) drop-shadow(0 0 2px var(--c-4ade80)); }
-.diff-changed { filter: drop-shadow(0 0 5px var(--c-fbbf24)) drop-shadow(0 0 2px var(--c-fbbf24)); }
-.diff-removed { opacity: 0.5; filter: grayscale(0.6) drop-shadow(0 0 4px var(--red)) drop-shadow(0 0 1.5px var(--red)); }
-.diff-edge-added path { stroke: var(--c-4ade80) !important; }
-.diff-edge-changed path { stroke: var(--c-fbbf24) !important; }
+.diff-added { filter: drop-shadow(0 0 5px var(--added)) drop-shadow(0 0 2px var(--added)); }
+.diff-changed { filter: drop-shadow(0 0 5px var(--changed)) drop-shadow(0 0 2px var(--changed)); }
+.diff-removed { opacity: 0.5; filter: grayscale(0.6) drop-shadow(0 0 4px var(--removed)) drop-shadow(0 0 1.5px var(--removed)); }
+.diff-edge-added path { stroke: var(--added) !important; }
+.diff-edge-changed path { stroke: var(--changed) !important; }
 .diff-edge-removed { opacity: 0.55; }
-.diff-edge-removed path { stroke: var(--red) !important; }
-.inside-badge rect { fill: var(--c-fbbf24); }
+.diff-edge-removed path { stroke: var(--removed) !important; }
+.inside-badge rect { fill: var(--changed); }
 .inside-badge text { fill: var(--c-1b1608, #1b1608); }
-.node-diff { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-2); border-left: 3px solid var(--c-fbbf24); }
-.node-diff.added { border-left-color: var(--c-4ade80); }
-.node-diff.removed { border-left-color: var(--red); }
+.node-diff { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-2); border-left: 3px solid var(--changed); }
+.node-diff.added { border-left-color: var(--added); }
+.node-diff.removed { border-left-color: var(--removed); }
 .node-diff-title { font-weight: 600; margin-bottom: 4px; }
 .node-diff-field { display: grid; grid-template-columns: 80px 1fr; gap: 2px 8px; padding: 3px 0; font-size: 12px; }
 .node-diff-field del, .node-diff-field ins { grid-column: 2; text-decoration: none; padding: 1px 6px; border-radius: 4px; }
-.node-diff-field del { background: color-mix(in srgb, var(--red) 14%, transparent); text-decoration: line-through; }
-.node-diff-field ins { background: color-mix(in srgb, var(--c-4ade80) 18%, transparent); }
+.node-diff-field del { background: color-mix(in srgb, var(--removed) 14%, transparent); text-decoration: line-through; }
+.node-diff-field ins { background: color-mix(in srgb, var(--added) 18%, transparent); }
 .rev-banner { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; align-items: center;
   background: var(--c-1a1433); border: 1px solid var(--c-a78bfa); color: var(--c-e2e8f0); padding: 6px 8px 6px 14px; border-radius: 10px; font-size: 13px; z-index: 5; }
 .rev-banner .mark { font-size: 11px; padding: 1px 6px; border-radius: 6px; }
@@ -525,20 +556,36 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 .diff-legend { position: absolute; top: 14px; right: 18px; display: flex; gap: 12px; align-items: center; padding: 6px 12px; font-size: 12px; border-radius: 10px; border: 1px solid var(--line-2); background: color-mix(in srgb, var(--bg) 85%, transparent); }
 .diff-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .diff-legend .sw { width: 10px; height: 10px; border-radius: 3px; }
-.diff-legend .sw.added { background: var(--c-4ade80); }
-.diff-legend .sw.changed { background: var(--c-fbbf24); }
-.diff-legend .sw.removed { background: var(--red); opacity: 0.7; }
+.diff-legend .sw.added { background: var(--added); }
+.diff-legend .sw.changed { background: var(--changed); }
+.diff-legend .sw.removed { background: var(--removed); opacity: 0.7; }
 
 /* sidebar git status, like an editor's file tree */
-.tree-name.git-added { color: var(--c-4ade80); }
-.tree-name.git-changed { color: var(--c-fbbf24); }
+.tree-name.git-added { color: var(--added-fg); }
+.tree-name.git-changed { color: var(--changed-fg); }
 .git-mark { margin-left: auto; padding: 0 4px; font-size: 11px; font-weight: 600; }
-.git-mark.git-added { color: var(--c-4ade80); }
-.git-mark.git-changed { color: var(--c-fbbf24); }
-.git-mark.git-inside { color: var(--c-fbbf24); opacity: 0.8; }
+.git-mark.git-added { color: var(--added-fg); }
+.git-mark.git-changed { color: var(--changed-fg); }
+.git-mark.git-inside { color: var(--changed-fg); opacity: 0.8; }
 .tree-row:hover .git-mark { display: none; }
 
 .logo-field { display: flex; align-items: center; gap: 8px; }
 .logo-field svg { flex: none; color: var(--muted); }
 .logo-field input { flex: 1; min-width: 0; }
 .field-hint { font-size: 11px; color: var(--muted); }
+
+.change-mark circle { stroke: var(--bg); stroke-width: 2; }
+.change-mark text { fill: #0b1020; }
+.change-mark.added circle { fill: var(--added); }
+.change-mark.changed circle { fill: var(--changed); }
+.change-mark.removed circle { fill: var(--removed); }
+.change-mark.removed text { fill: #fff; }
+
+/* keyboard focus, and less motion for those who ask */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tree-row:focus-visible, .section-title:focus-visible { outline-offset: -2px; border-radius: 6px; }
+svg .node:focus-visible { outline: none; }
+svg .node:focus-visible > path:nth-of-type(2) { stroke-width: 3; stroke-opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
