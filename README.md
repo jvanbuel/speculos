@@ -101,7 +101,11 @@ containers.
 
 Lint keeps the language honest: undefined terms, avoided words used in names
 or descriptions, the same word in two contexts without a translation,
-aggregates that cross contexts, unmapped contexts.
+aggregates that cross contexts, unmapped contexts, and acronyms nobody
+explained: an acronym in a name, description, label or definition must be a
+term or alias in the language of that bounded context, or be spelled out
+once, as in “Web Ontology Language (OWL)”. Well-known ones (HTTP, JSON, API,
+…) and technology fields are skipped.
 
 The voice grammar understands the language as people speak it:
 
