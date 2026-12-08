@@ -141,7 +141,7 @@ elements:
       name: OWL
       type: adapter
       technology: Rust, oxttl
-      description: Exports the ubiquitous language as OWL/SKOS Turtle, one ontology per bounded context, and imports ontologies as terms
+      description: Exports the ubiquitous language as Turtle in the Web Ontology Language (OWL) and the Simple Knowledge Organization System (SKOS), one ontology per bounded context, and imports ontologies as terms
     - id: core-diff
       kind: component
       name: Model diff
@@ -266,7 +266,7 @@ elements:
     type: service
     technology: TypeScript, Claude Agent SDK, CopilotKit runtime
     context: agents
-    description: Answers questions and changes the model from the web chat. Speaks AG-UI to the browser, loads the speculos skill and edits through the CLI
+    description: Answers questions and changes the model from the web chat. Speaks the Agent-User Interaction Protocol (AG-UI) to the browser, loads the speculos skill and edits through the CLI
 - id: agent
   kind: system
   name: Coding agent
@@ -880,7 +880,7 @@ contexts:
     - modelling.archetype
   - name: Layout
     kind: service
-    definition: Deterministic placement of shapes and routing of edges (ELK layered), so the same model always gives the same picture.
+    definition: Deterministic placement of shapes and routing of edges (layered, with the Eclipse Layout Kernel (ELK)), so the same model always gives the same picture.
     implementedBy:
     - web-layout
   - name: Boundary
